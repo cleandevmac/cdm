@@ -130,7 +130,7 @@ ONLY_USERS="ham$NL"
 assert_fail "--user matches whole names only" pick_accounts "$t_rows"
 ONLY_USERS=""
 
-# ---- account_path -----------------------------------------------------------------
+# ---- account_env ------------------------------------------------------------------
 
 t_defaults() { # <home>
     printf '%s' "$1/.local/bin:$1/.cargo/bin:$1/.docker/bin:$1/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -142,9 +142,9 @@ motd: hello
 CDM_PATH=/a/bin:rel/bin::/usr/bin:/a/bin:./x:/b
 trailer"
 t_clear
-assert_eq "/a/bin:/usr/bin:/b:$H/tham/.local/bin:$H/tham/.cargo/bin:$H/tham/.docker/bin:$H/tham/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/bin:/usr/sbin:/sbin" \
-    "$(account_path 505 tham "$H/tham" /bin/zsh)" \
-    "account_path: the last marker's entries first, relative and repeated ones dropped, then the defaults"
+assert_eq "PATH=/a/bin:/usr/bin:/b:$H/tham/.local/bin:$H/tham/.cargo/bin:$H/tham/.docker/bin:$H/tham/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/bin:/usr/sbin:/sbin" \
+    "$(account_env 505 tham "$H/tham" /bin/zsh)" \
+    "account_env: the last marker's entries first, relative and repeated ones dropped, then the defaults"
 assert_eq "-u
 tham
 --
@@ -160,18 +160,35 @@ TERM=dumb
 -c
 $ACCOUNT_PROBE
 /bin/zsh" "$(cat "$CALLS/probe.tham" 2>/dev/null)" \
-    "account_path: the probe runs the login shell as the account, with a clean environment"
-assert_fail "account_path: the probe's file is gone afterwards" test -e "$SCAN_DIR/path.505"
+    "account_env: the probe runs the login shell as the account, with a clean environment"
+assert_fail "account_env: the probe's file is gone afterwards" test -e "$SCAN_DIR/path.505"
 
 t_clear
-assert_eq "$(t_defaults "$H/spf-dev")" "$(account_path 504 spf-dev "$H/spf-dev" /opt/homebrew/bin/fish)" \
-    "account_path: a fish shell gets the defaults"
-assert_fail "account_path: ...and is never probed" test -e "$CALLS/probe.spf-dev"
+assert_eq "PATH=$(t_defaults "$H/spf-dev")" "$(account_env 504 spf-dev "$H/spf-dev" /opt/homebrew/bin/fish)" \
+    "account_env: a fish shell gets the defaults"
+assert_fail "account_env: ...and is never probed" test -e "$CALLS/probe.spf-dev"
 
 FAKE_PROBE_iot="zsh: something broke"; FAKE_PROBE_RC_iot=1
-assert_eq "$(t_defaults "$H/iot")" "$(account_path 503 iot "$H/iot" /bin/zsh)" \
-    "account_path: a failed probe gets the defaults"
+assert_eq "PATH=$(t_defaults "$H/iot")" "$(account_env 503 iot "$H/iot" /bin/zsh)" \
+    "account_env: a failed probe gets the defaults"
 FAKE_PROBE_iot=""; FAKE_PROBE_RC_iot=0
+
+# RUSTUP_HOME: where rustup keeps its toolchains when a login shell moves them out of
+# ~/.rustup, as one shared by every account does. see docs/DESIGN.md#rustup-home
+FAKE_PROBE_tham="CDM_PATH=/a/bin
+CDM_RUSTUP_HOME=/old/rustup
+CDM_RUSTUP_HOME=/Users/Shared/tools/rust/rustup"
+assert_eq "PATH=/a/bin:$(t_defaults "$H/tham")
+RUSTUP_HOME=/Users/Shared/tools/rust/rustup" "$(account_env 505 tham "$H/tham" /bin/zsh)" \
+    "account_env: the login shell's RUSTUP_HOME, from the last marker, after PATH"
+FAKE_PROBE_tham="CDM_PATH=/a/bin
+CDM_RUSTUP_HOME=tools/rustup"
+assert_eq "PATH=/a/bin:$(t_defaults "$H/tham")" "$(account_env 505 tham "$H/tham" /bin/zsh)" \
+    "account_env: a relative RUSTUP_HOME is dropped"
+FAKE_PROBE_tham="CDM_PATH=/a/bin
+CDM_RUSTUP_HOME="
+assert_eq "PATH=/a/bin:$(t_defaults "$H/tham")" "$(account_env 505 tham "$H/tham" /bin/zsh)" \
+    "account_env: no RUSTUP_HOME when the login shell sets none"
 
 # ---- script_dir_for: no rules next to the staged copy ------------------------------
 
@@ -197,7 +214,8 @@ FAKE_DSCL="hoangnc 501
 iot 503
 tham 505"
 FAKE_ASUSER="|503|"
-FAKE_PROBE_tham="CDM_PATH=/a/bin"
+FAKE_PROBE_tham="CDM_PATH=/a/bin
+CDM_RUSTUP_HOME=/Users/Shared/tools/rust/rustup"
 SUDO_USER=tham
 PATTERNS_SRC="$CDM_ROOT/rules"
 DRY_RUN=0; ASSUME_YES=0; NON_INTERACTIVE=0; PROJECTS_FLAG=0; NO_COLOR_FLAG=0
@@ -206,7 +224,7 @@ export TMPDIR SCAN_DIR CDM_PATTERNS=/nowhere CDM_REMOTE=/nowhere
 # t_run — run_accounts with a fixed environment, in a subshell; prints its status.
 t_run() {
     ( unset LC_ALL LC_CTYPE LC_COLLATE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME NO_COLOR
-      export LANG=en_US.UTF-8 TERM=xterm-t
+      export LANG=en_US.UTF-8 TERM=xterm-t RUSTUP_HOME=/var/root/.rustup
       [ -n "${T_NO_COLOR:-}" ] && export NO_COLOR=1
       run_accounts ) >/dev/null 2>&1
     echo $?
@@ -225,6 +243,7 @@ USER=tham
 LOGNAME=tham
 SHELL=/bin/zsh
 PATH=/a/bin:$(t_defaults "$H/tham")
+RUSTUP_HOME=/Users/Shared/tools/rust/rustup
 TERM=xterm-t
 LANG=en_US.UTF-8
 CDM_ACCOUNT=tham
@@ -235,6 +254,8 @@ $SCAN_DIR/cdm
 --patterns
 $SCAN_DIR/patterns" "$(cat "$CALLS/run.tham" 2>/dev/null)" \
     "run_accounts: env -i, exactly the account's environment, the staged copy and --patterns"
+assert_fail "run_accounts: no RUSTUP_HOME for an account whose shell sets none, not even root's" \
+    grep -q '^RUSTUP_HOME=' "$CALLS/run.iot" "$CALLS/run.hoangnc"
 assert_eq "HOME=$H/iot|CDM_ACCOUNT=iot|CDM_ACCOUNT_POS=3/3" \
     "$(grep -E '^(CDM_ACCOUNT|CDM_ACCOUNT_POS|HOME)=' "$CALLS/run.iot" | paste -sd '|' -)" "run_accounts: the third account is 3/3"
 assert_fail "run_accounts: nothing like TMPDIR, SCAN_DIR or other CDM_* crosses over" \

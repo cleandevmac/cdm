@@ -91,7 +91,7 @@ and the folder is a real directory (not a symlink) owned by root; an inherited
 `SCAN_DIR` is never used, since `cleanup_on_exit` `rm -rf`s it. The folder is
 `711` (each account can open the two known paths in it, but not list it), the
 rules folder `755`, the copy and every rule file `644`; everything else root
-writes there (the index scratch file, each account's PATH probe) is written
+writes there (the index scratch file, each account's login-shell probe) is written
 under umask 077. The copy does **not** look for rules in `../rules` next to it:
 that is `/private/tmp/rules`, which any local user can create, and a planted
 rules file there would drive every account's clean. `script_dir_for` returns no
@@ -110,7 +110,8 @@ under sudo.
 `as_account <uid> <name> /usr/bin/env -i <ENV> /bin/bash <copy> <ARGS>`, from a
 subshell that first `cd`s to the account's home (root's cwd is often a folder
 the account cannot enter). ENV is exactly `HOME`, `USER`, `LOGNAME`, `SHELL`
-and `PATH` for that account, `TERM`, the `LANG`/`LC_*` variables that are set,
+and `PATH` for that account, its `RUSTUP_HOME` when its login shell sets one,
+`TERM`, the `LANG`/`LC_*` variables that are set,
 `NO_COLOR` if set, and `CDM_ACCOUNT`, `CDM_ACCOUNT_POS` (`i/n`) and
 `CDM_SUDO_BY`. Nothing else crosses over: no `TMPDIR` (the run picks the
 account's own with `getconf DARWIN_USER_TEMP_DIR`), no other `CDM_*`. ARGS are
@@ -129,16 +130,18 @@ on macOS that `stty` returns EINTR with nothing set. With stdin from
 `unmute_keys`'s `cat` before the menu met a terminal still in line mode and
 waited for a whole line, so the first account's run hung after its "Max
 reclaimable" line. With the terminal on stdin, sudo runs the command in the
-foreground of its pty, as it does when typed at a prompt. The PATH probe keeps
+foreground of its pty, as it does when typed at a prompt. The login-shell probe keeps
 `/dev/null`: it must not read keys. `mute_keys` and `unmute_keys` guard against
 the same failure on their own (see #typeahead).
 
-**The PATH probe.** cdm's PATH decides whether `docker`, `rustup` and every
-`keptByCommand` command exist for that account, so `account_path` asks the
-account's own login shell (only `zsh`, `bash`, `sh`, `ksh`, `dash`): it runs
-`ACCOUNT_PROBE` — `"$shell" -l -c 'printf "\nCDM_PATH=%s\n" "$PATH"'` — as the
-account, with a clean environment, stdin from `/dev/null` and fd 3 closed, and
-takes the last `CDM_PATH=` line, so a dotfile's banner cannot pass for it. The
+**The login-shell probe.** cdm's PATH decides whether `docker`, `rustup` and
+every `keptByCommand` command exist for that account, and `RUSTUP_HOME` where its
+toolchains are, so `account_env` asks the account's own login shell (only `zsh`,
+`bash`, `sh`, `ksh`, `dash`): it runs `ACCOUNT_PROBE` —
+`"$shell" -l -c 'printf "\nCDM_PATH=%s\nCDM_RUSTUP_HOME=%s\n" "$PATH" "${RUSTUP_HOME-}"'`
+— as the account, with a clean environment, stdin from `/dev/null` and fd 3
+closed, and takes the last `CDM_PATH=` and `CDM_RUSTUP_HOME=` lines, so a
+dotfile's banner cannot pass for either. The
 5 s limit lives inside `ACCOUNT_PROBE`, which kills the login shell itself:
 sudo gives the probe a pty of its own and relays this terminal's keys to it, so
 `bounded` — which can only kill sudo's parent — would leave sudo running and
@@ -148,10 +151,13 @@ that hangs. The output goes to a file, never through `$(…)`: a hung dotfile's
 orphaned child would hold that pipe open. The login PATH's entries come first, then the
 usual places (`~/.local/bin`, `~/.cargo/bin`, `~/.docker/bin`, `~/bin`,
 Homebrew, `/usr/local/bin` and the system folders); relative entries and
-repeats are dropped. Its limit: a PATH set only in `.zshrc` (an interactive
-shell's file) is not seen. A command missed that way can only make cdm offer
-an extra orphan row, and orphan rows are never pre-selected and only go to the
-Trash.
+repeats are dropped. `RUSTUP_HOME` crosses over only when that shell sets an
+absolute one. Root's own never does, and an account whose shell sets none looks
+in `~/.rustup`, as rustup would ([rustup-home](#rustup-home)). Its limit: a PATH
+or `RUSTUP_HOME` set only in `.zshrc` (an interactive shell's file) is not seen.
+A command missed that way can only make cdm offer an extra orphan row, and
+orphan rows are never pre-selected and only go to the Trash; a `RUSTUP_HOME`
+missed that way only leaves that home's toolchains unoffered.
 
 **`launchctl asuser`.** Plain `sudo -u` keeps the caller's launchd bootstrap
 (the invoking user's login session), so per-user services may answer for the
@@ -541,8 +547,8 @@ Nothing read from a rules file reaches this.
 <a id="user-folder"></a>
 ## This user's own temp folders
 
-Everything else cdm deletes lives under `$HOME`. The one other place is the
-folder macOS gives each user at `/private/var/folders/<xx>/<hash>`: its `C` is
+Everything else cdm deletes itself lives under `$HOME`. The one other place is
+the folder macOS gives each user at `/private/var/folders/<xx>/<hash>`: its `C` is
 `getconf DARWIN_USER_CACHE_DIR`, its `T` is `DARWIN_USER_TEMP_DIR` (the
 `$TMPDIR` every process inherits), and its `X` is the folder macOS empties at
 every boot (Chromium asks for it as `DIRHELPER_USER_LOCAL_TRANSLOCATION`). They
@@ -578,6 +584,9 @@ The test sandbox lives inside the real `T` (`$TMPDIR`), so `tests/lib.sh`
 empties `USER_FOLDER` after sourcing. A test of this branch moves `$HOME` and
 points `USER_FOLDER` at a sandboxed folder outside it, so any acceptance can
 only come from the new branch.
+
+The rust kinds have one more way off `$HOME`, which only rustup goes through:
+a rustup home outside it ([rustup-home](#rustup-home)).
 
 <a id="code-sign-clones"></a>
 ## Chromium's code-sign clones
@@ -800,8 +809,9 @@ the builders are simply not offered.
 <a id="rust-toolchains"></a>
 ## Rust toolchains
 
-rustup keeps every toolchain it installed under `~/.rustup/toolchains`, 1.5 to
-2.1 GB each, and a version pinned for one project outlives the project. The
+rustup keeps every toolchain it installed under `~/.rustup/toolchains` (or the
+home `RUSTUP_HOME` names, see [rustup-home](#rustup-home)), 1.5 to 2.1 GB each,
+and a version pinned for one project outlives the project. The
 `rust-toolchains` kind offers, one unchecked row each, every toolchain that is
 neither the default (settings.toml's `default_toolchain`, or the toolchain a
 default given as a bare channel installs) nor `stable-*`. Also never offered: a
@@ -814,7 +824,8 @@ runs with `RUSTUP_HOME` set to the home the folder was found in, so what was
 sized is what is removed. The name comes from a directory, so
 `toolchain_name_ok` holds it to rustup's shape the way
 [buildx_name_ok](#buildx-builders) does, and the folder still has to pass
-`is_safe_target` first. With no rustup on PATH or in Cargo's `bin`, nothing is
+`is_safe_target` first, or `in_rustup_home` for a rustup home outside `$HOME`
+([rustup-home](#rustup-home)). With no rustup on PATH or in Cargo's `bin`, nothing is
 offered — taking one out by hand is exactly what the method exists to avoid.
 
 A toolchain a repo pins comes back on that repo's next build, so the row names
@@ -846,9 +857,76 @@ leave the list naming paths that are gone. For the same reason a toolchain is
 offered only when `components` lists `rust-docs-*` (an `html` folder alone is
 not the component), and only under the rules `rust-toolchains` follows: no
 linked toolchain, no name rustup would not have written
-(`toolchain_name_ok`), and nothing without a rustup to run. A removed component
+(`toolchain_name_ok`), nothing without a rustup to run, and in a rustup home
+outside `$HOME` only what [rustup-home](#rustup-home) allows. A removed component
 stays removed across `rustup update`; `rustup component add rust-docs` brings
 it back.
+
+<a id="rustup-home"></a>
+## A rustup home outside ~/.rustup
+
+rustup keeps its toolchains wherever `RUSTUP_HOME` points, and not every Mac
+leaves that at `~/.rustup`. An XDG layout puts it in `~/.local/share/rustup`. A
+setup that installs one toolchain set for every account on the Mac puts it in a
+shared folder such as `/Users/Shared/<tool>/rust/rustup`, often writable by
+admins only. The rust kinds looked only in `~/.rustup/toolchains`, so neither
+was offered, and `is_safe_target` refuses the shared one in any case: it is not
+under `$HOME`.
+
+**The token.** A rule path may start with `@rustup/`, which `expand_tilde` turns
+into `RUSTUP_DIR`. Both rust kinds list `~/.rustup/toolchains/*` and
+`@rustup/toolchains/*`, and a toolchain both match (`RUSTUP_HOME` set to
+`~/.rustup`) is offered once. With no `RUSTUP_DIR` the token stays as written: a
+relative path, which matches nothing and which every gate refuses. That is also
+all a cdm too old to know the token does with it.
+
+**RUSTUP_DIR** is resolved once, at source time, like `HOME_P` and
+`USER_FOLDER`: `RUSTUP_HOME` must be absolute, hold no `..`, and resolve through
+`cd -P` to a folder other than `/` that holds rustup's `settings.toml`. Anything
+else leaves it empty. A home inside `$HOME` is spelled under `$HOME`, the way
+`is_safe_target` reads every path there.
+
+**Inside `$HOME` nothing changes.** `is_safe_target` decides, as for
+`~/.rustup`, protected set included: a rustup home in `~/Documents` stays out of
+reach.
+
+**Outside `$HOME` only rustup removes anything.** `is_safe_target` still refuses
+such a path, so no `rm` or `trash` rule reaches it, and rustup's own `downloads`
+and `tmp` there are left alone. The two rust kinds alone also ask
+`in_rustup_home` (`rustup_target_ok` is the pair). The path must be lexically
+strictly inside `RUSTUP_DIR/toolchains`, with no `..` or `.` segment, exist, and
+still be inside it once its parent is resolved with `cd -P`. That refuses the
+home, `toolchains` itself, `settings.toml`, and a path that only resolves into
+the home through a link. A home inside `$HOME` never passes here, since it would
+otherwise get around the protected set. What passes is handed to
+`rustup toolchain uninstall` or `rustup component remove` with `RUSTUP_HOME` set
+to the home it was found in, as for `~/.rustup`.
+
+**Only what this user can remove.** A shared home is often read-only for a
+standard account. A toolchain is offered only when this user can write to
+`toolchains` and to the toolchain's folder; its docs only when this user can
+write to `lib/rustlib` (rustup rewrites `components` there) and to
+`share/doc/rust`. Otherwise the row would promise space that rustup then fails
+to free.
+
+**The row says it.** Removing a toolchain from a shared home removes it for
+every account that uses that home. A toolchain row from outside `$HOME` says so
+in its summary ("outside your home") and in its description, and the docs row
+says it of the toolchains it lists ("· outside your home", or "· some outside
+your home" when it lists both kinds). The pin search covers this account's repos
+and every `rustup override` in the shared `settings.toml`, not another account's
+`rust-toolchain.toml`, which is one more reason these rows, like every toolchain
+row, start unchecked.
+
+**Under sudo** each account's run gets the `RUSTUP_HOME` its own login shell
+sets, never root's ([sudo-accounts](#sudo-accounts)), so each account looks in
+the home it uses. The runs go one after another and each scans when it starts,
+so a toolchain one account removed is not offered to the next.
+
+`tests/lib.sh` empties `RUSTUP_DIR` and unsets `RUSTUP_HOME` after sourcing,
+since the developer's own may be set. `tests/test_rustup_home.sh` moves `$HOME`
+and builds the shared home outside it, so an acceptance there can only come from
+`in_rustup_home`.
 
 <a id="glob-expansion"></a>
 ## Glob expansion in register_paths

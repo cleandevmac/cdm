@@ -83,6 +83,12 @@ trap _cdm_test_cleanup EXIT
 # that folder points USER_FOLDER at a sandboxed one of its own.
 USER_FOLDER=""
 
+# The same for the developer's own RUSTUP_HOME, which cdm resolved into RUSTUP_DIR
+# at source time (docs/DESIGN.md#rustup-home): the Rust tests look in the sandbox's
+# ~/.rustup, and tests/test_rustup_home.sh points RUSTUP_DIR at a home of its own.
+RUSTUP_DIR=""
+unset RUSTUP_HOME
+
 T_PASS=0
 T_FAIL=0
 

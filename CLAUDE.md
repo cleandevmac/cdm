@@ -107,10 +107,11 @@ with shell functions and asserts the argv root would run.
 Run as root, `cdm` deletes nothing itself. `run_accounts` stages a root-owned copy of the script and
 the rules in a fresh `/private/tmp/cdm.XXXXXX`, then runs that copy once per account (`account_rows`),
 as that account's own user (`as_account`), under `env -i` with only that account's `HOME`, `USER`,
-`LOGNAME`, `SHELL`, `PATH` (`account_path`), the terminal and locale variables and `CDM_ACCOUNT*` /
-`CDM_SUDO_BY`. Each is an ordinary run: same `is_safe_target`, its own log and Trash. Each run's
-stdin is root's fd 3, the terminal: with stdin from `/dev/null`, sudo starts the command as a
-background job of its pty, the run's first `stty` fails, and the run hangs before its menu. Root
+`LOGNAME`, `SHELL`, `PATH` and, when its login shell sets one, `RUSTUP_HOME` (both from
+`account_env`), the terminal and locale variables and `CDM_ACCOUNT*` / `CDM_SUDO_BY`. Each is an
+ordinary run: same `is_safe_target`, its own log and Trash. Each run's stdin is root's fd 3, the
+terminal: with stdin from `/dev/null`, sudo starts the command as a background job of its pty, the
+run's first `stty` fails, and the run hangs before its menu. Root
 writes and deletes only inside its own `/private/tmp/cdm.XXXXXX`, never in a home. Under `curl … | sudo
 bash` the bootstrap block right after `set -u` first saves the rest of stdin to that folder. See
 `docs/DESIGN.md#sudo-accounts`.
@@ -149,7 +150,9 @@ A category object is `icon`, `name`, `desc`, `method`, `default`, `paths`, and o
   `idleDays`; always `trash`, never pre-selected, whatever the rule says). Each has its section
   in `docs/DESIGN.md`.
 - A path may start with `@cache/`, `@temp/` or `@boot-temp/` instead of `~/`: the user's own
-  `C`, `T` and `X` under `/private/var/folders` (see Safety below).
+  `C`, `T` and `X` under `/private/var/folders` (see Safety below). Or with `@rustup/`:
+  `RUSTUP_DIR`, the rustup home `RUSTUP_HOME` names, which only the two rust kinds reach off
+  `$HOME`, and only through rustup.
 - `orphans.json` also has `apps`: a bundle `id`, a `name` and the `~/` `paths` an app keeps
   under its own name (VS Code's `~/.vscode`); a path is literal or ends in
   `<Product>[[:digit:]]*` (one folder per version). They join that id's orphan row once no
@@ -210,11 +213,12 @@ inside `$(...)` throughout. See `docs/DESIGN.md#disk-status`.
 
 ### Safety is enforced below the rules, not by them
 
-`is_safe_target` gates every deletion and no rule can opt out of it. It rejects `/`, `$HOME` itself,
-relative paths, anything containing `..`, and the protected set (`~/Documents`, `~/Desktop`,
-`~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, `~/.ssh`, `~/.gnupg`, iCloud Drive). It then
-requires **both** lexical containment under `$HOME` *and* physical containment — resolving the
-parent with `cd -P` so a symlinked component can't walk a delete off the home tree.
+`is_safe_target` gates every deletion cdm makes itself and no rule can opt out of it. It rejects
+`/`, `$HOME` itself, relative paths, anything containing `..`, and the protected set
+(`~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music`, `~/.ssh`,
+`~/.gnupg`, iCloud Drive). It then requires **both** lexical containment under `$HOME` *and*
+physical containment — resolving the parent with `cd -P` so a symlinked component can't walk a
+delete off the home tree.
 
 Off `$HOME` there is exactly one other place: the user's own `/private/var/folders/<xx>/<hash>`
 (`USER_FOLDER`, resolved and ownership-checked once at source time, like `HOME_P`), whose `C`,
@@ -224,7 +228,15 @@ themselves. With no `USER_FOLDER` a token stays relative and matches nothing. `t
 empties `USER_FOLDER` after sourcing, because the test sandbox lives inside the real `T`; a test
 of that branch sets its own. See `docs/DESIGN.md#user-folder`.
 
-This function is the tool's entire trust story. Treat changes to it as high-risk.
+The rust kinds alone have one more place, and never through `rm`: a rustup home outside `$HOME`
+that `RUSTUP_HOME` names (`RUSTUP_DIR`, resolved at source time like `HOME_P`). There
+`in_rustup_home` takes only what is strictly inside its `toolchains`, by the same lexical +
+physical pair, never a home inside `$HOME` (that would get around the protected set), and the
+clean is rustup's own; `rustup_target_ok` is the gate in front of it. `tests/lib.sh` empties
+`RUSTUP_DIR` too. See `docs/DESIGN.md#rustup-home`.
+
+`is_safe_target` is the tool's entire trust story, and `in_rustup_home` is the one door beside it.
+Treat changes to either as high-risk.
 
 ### Keypresses come from fd 3, never fd 0
 

@@ -174,7 +174,9 @@ scan_toolchains
 assert_eq "rustup" "${CAT_METHOD[0]:-}" "a rule asking for rm still gets rustup"
 reset_cats; TC_ON=0; TC_GLOBS=""; PARSED_OK=0
 parse_pattern_stream "$CDM_ROOT/rules/dev-caches.json"
-assert_eq "1|~/.rustup/toolchains/*|0" "$TC_ON|$TC_GLOBS|$TC_DEFAULT" "shipped dev-caches.json: the rustup toolchains, unchecked"
+assert_eq "1|~/.rustup/toolchains/*
+@rustup/toolchains/*|0" "$TC_ON|$TC_GLOBS|$TC_DEFAULT" \
+    "shipped dev-caches.json: the toolchains in ~/.rustup and in the home RUSTUP_HOME names, unchecked"
 sed 's/"kind": "rust-toolchains"/"kind": "some-future-kind"/' "$RULES/rust.json" > "$RULES/old.json"
 reset_cats; TC_ON=0; PARSED_OK=0
 parse_pattern_stream "$RULES/old.json"

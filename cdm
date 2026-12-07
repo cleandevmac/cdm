@@ -604,10 +604,10 @@ cat_indices() {
     local i=0
     while [ "$i" -lt "$N" ]; do echo "$i"; i=$((i + 1)); done
 }
-# expand_tilde <pattern> — a rule path made absolute: ~ is $HOME, and @cache/,
-# @temp/ and @boot-temp/ are USER_FOLDER's C, T and X. With no USER_FOLDER a token
-# stays as written — relative, so it matches nothing and no gate accepts it.
-# see docs/DESIGN.md#user-folder
+# expand_tilde <pattern> — a rule path made absolute: ~ is $HOME, @cache/, @temp/
+# and @boot-temp/ are USER_FOLDER's C, T and X, and @rustup/ is RUSTUP_DIR. With no
+# such folder a token stays as written — relative, so it matches nothing and no gate
+# accepts it. see docs/DESIGN.md#user-folder and docs/DESIGN.md#rustup-home
 expand_tilde() {
     local root
     case "$1" in
@@ -616,6 +616,9 @@ expand_tilde() {
         @cache/*) root=C ;;
         @temp/*) root=T ;;
         @boot-temp/*) root=X ;;
+        @rustup/*)
+            if [ -n "$RUSTUP_DIR" ]; then echo "$RUSTUP_DIR/${1#@rustup/}"; else echo "$1"; fi
+            return ;;
         *) echo "$1"; return ;;
     esac
     [ -n "$USER_FOLDER" ] || { echo "$1"; return; }
@@ -688,6 +691,44 @@ in_user_folder() {
     case "$p" in "$USER_FOLDER"/[CTX]/?*) : ;; *) return 1 ;; esac
     rp=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
     case "$rp/" in "$USER_FOLDER"/[CTX]/*) return 0 ;; *) return 1 ;; esac
+}
+
+# RUSTUP_DIR — the rustup home RUSTUP_HOME names, resolved: one an XDG layout keeps
+# in the home, or one several accounts share outside it. Empty unless RUSTUP_HOME is
+# absolute, has no "..", and resolves to a folder other than / that holds rustup's
+# settings.toml. In the home it is spelled under $HOME, the way is_safe_target reads
+# a path. see docs/DESIGN.md#rustup-home
+rustup_dir() {
+    local h="${RUSTUP_HOME:-}" d
+    case "$h" in /*) : ;; *) return 0 ;; esac
+    case "$h" in *..*) return 0 ;; esac
+    d=$(cd -P "$h" 2>/dev/null && pwd -P) || return 0
+    [ "$d" != / ] && [ -f "$d/settings.toml" ] || return 0
+    case "$d/" in "$HOME_P"/*) d="$HOME${d#"$HOME_P"}" ;; esac
+    printf '%s' "$d"
+    return 0
+}
+RUSTUP_DIR=$(rustup_dir)
+
+# in_rustup_home <path> — the rustup kinds' rule off $HOME: a toolchain, or what is
+# in one, strictly inside RUSTUP_DIR/toolchains, lexically and once the parent is
+# resolved. Never for a home inside $HOME, where is_safe_target alone decides.
+# see docs/DESIGN.md#rustup-home
+in_rustup_home() {
+    local p="$1" rp
+    [ -n "$RUSTUP_DIR" ] || return 1
+    case "$RUSTUP_DIR/" in "$HOME"/*|"$HOME_P"/*) return 1 ;; esac
+    case "$p" in *..*|*/.|*/./*) return 1 ;; esac
+    case "$p" in "$RUSTUP_DIR"/toolchains/?*) : ;; *) return 1 ;; esac
+    [ -e "$p" ] || return 1
+    rp=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
+    case "$rp/" in "$RUSTUP_DIR"/toolchains/*) return 0 ;; *) return 1 ;; esac
+}
+
+# rustup_target_ok <path> — a path the rustup kinds may hand to rustup, which alone
+# removes anything there: one is_safe_target accepts, or one in_rustup_home does.
+rustup_target_ok() {
+    is_safe_target "$1" || in_rustup_home "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -1914,7 +1955,7 @@ EOF
 scan_toolchains() {
     [ "$TC_ON" -eq 1 ] || return 0
     RUSTUP_BIN=$(rustup_bin) || { RUSTUP_BIN=""; return 0; }
-    local pat m tc home def homes="" cands="" pins dir ch by us=$'\x1f'
+    local pat m tc home def homes="" cands="" shared="" pins dir ch by desc sum us=$'\x1f'
     while IFS= read -r pat; do
         [ -n "$pat" ] || continue
         _glob_matches "$(expand_tilde "$pat")"
@@ -1930,6 +1971,13 @@ scan_toolchains() {
             def=$(rustup_default "$home")
             [ -n "$def" ] && toolchain_is "$tc" "$def" && continue
             case "$NL$cands$NL" in *"$NL$m$NL"*) continue ;; esac
+            # Only what rustup may be handed and this user can remove: a home other
+            # accounts share can be read-only here. see docs/DESIGN.md#rustup-home
+            [ -w "$home/toolchains" ] && [ -w "$m" ] || continue
+            if ! is_safe_target "$m"; then
+                in_rustup_home "$m" || continue
+                shared="${shared:+$shared$NL}$m"
+            fi
             cands="${cands:+$cands$NL}$m"
             case "$NL$homes$NL" in *"$NL$home$NL"*) ;; *) homes="${homes:+$homes$NL}$home" ;; esac
         done <<EOF
@@ -1951,14 +1999,17 @@ EOF
         done <<EOF
 $pins
 EOF
+        desc="$TC_DESC"; sum=""
         if [ -n "$by" ]; then
-            add_category "$TC_ICON" "$TC_NAME: $tc" \
-                "$TC_DESC Pinned by ${by}, whose next build downloads it again." \
-                "rustup" "$TC_DEFAULT" "$m"
-            CAT_SUMMARY[$((N - 1))]="pinned by $by"
-        else
-            add_category "$TC_ICON" "$TC_NAME: $tc" "$TC_DESC" "rustup" "$TC_DEFAULT" "$m"
+            desc="$desc Pinned by ${by}, whose next build downloads it again."
+            sum="pinned by $by"
         fi
+        case "$NL$shared$NL" in
+            *"$NL$m$NL"*) desc="$desc It is in ${RUSTUP_DIR}, outside your home folder: every account that uses that rustup home loses it."
+                          sum="outside your home${sum:+ · $sum}" ;;
+        esac
+        add_category "$TC_ICON" "$TC_NAME: $tc" "$desc" "rustup" "$TC_DEFAULT" "$m"
+        CAT_SUMMARY[$((N - 1))]="$sum"
     done <<EOF
 $cands
 EOF
@@ -1972,7 +2023,7 @@ run_rustup_uninstall() {
         [ -n "$p" ] || continue
         tc="${p##*/}"
         if [ -z "$RUSTUP_BIN" ]; then echo "${YELLOW}  skip (no rustup): ${tc}${NC}"; continue; fi
-        if ! toolchain_name_ok "$tc" || ! is_safe_target "$p"; then
+        if ! toolchain_name_ok "$tc" || ! rustup_target_ok "$p"; then
             echo "${YELLOW}  skip (unsafe): ${p}${NC}"; continue
         fi
         echo "${DIM}  \$ rustup toolchain uninstall ${tc}${NC}"
@@ -1988,7 +2039,7 @@ EOF
 # nothing without a rustup to remove with. see docs/DESIGN.md#rust-docs
 register_rust_docs() {
     local icon="$1" name="$2" default="$3" desc="$4" globs="$5"
-    local pat m tc line has found="" tcs=""
+    local pat m tc line has d found="" tcs="" n=0 out=0
     RUSTUP_BIN=$(rustup_bin) || { RUSTUP_BIN=""; return 0; }
     while IFS= read -r pat; do
         [ -n "$pat" ] || continue
@@ -2004,9 +2055,18 @@ register_rust_docs() {
             while IFS= read -r line || [ -n "$line" ]; do
                 case "$line" in rust-docs-*) has=1; break ;; esac
             done < "$m/lib/rustlib/components"
-            [ "$has" -eq 1 ] && is_nonempty "$m/share/doc/rust/html" || continue
-            case "$NL$found$NL" in *"$NL$m/share/doc/rust/html$NL"*) continue ;; esac
-            found="${found:+$found$NL}$m/share/doc/rust/html"
+            d="$m/share/doc/rust/html"
+            [ "$has" -eq 1 ] && is_nonempty "$d" || continue
+            case "$NL$found$NL" in *"$NL$d$NL"*) continue ;; esac
+            # Only what rustup may be handed and this user can remove: a home other
+            # accounts share can be read-only here. see docs/DESIGN.md#rustup-home
+            [ -w "$m/lib/rustlib" ] && [ -w "$m/share/doc/rust" ] || continue
+            if ! is_safe_target "$d"; then
+                in_rustup_home "$d" || continue
+                out=$((out + 1))
+            fi
+            n=$((n + 1))
+            found="${found:+$found$NL}$d"
             tcs="${tcs:+$tcs, }$tc"
         done <<EOF
 $_GM
@@ -2015,8 +2075,11 @@ EOF
 $globs
 EOF
     [ -n "$found" ] || return 0
+    [ "$out" -gt 0 ] && desc="$desc Those in ${RUSTUP_DIR}, outside your home folder, go for every account that uses that rustup home."
     add_category "$icon" "$name" "$desc" "rustdocs" "$default" "$found"
-    CAT_SUMMARY[$((N - 1))]="$tcs"
+    if [ "$out" -eq 0 ]; then CAT_SUMMARY[$((N - 1))]="$tcs"
+    elif [ "$out" -eq "$n" ]; then CAT_SUMMARY[$((N - 1))]="$tcs · outside your home"
+    else CAT_SUMMARY[$((N - 1))]="$tcs · some outside your home"; fi
 }
 
 # run_rustup_docs_remove <docs dirs> — remove each toolchain's rust-docs with
@@ -2028,7 +2091,7 @@ run_rustup_docs_remove() {
         [ -n "$p" ] || continue
         t="${p%/share/doc/rust/html}"; tc="${t##*/}"
         if [ -z "$RUSTUP_BIN" ]; then echo "${YELLOW}  skip (no rustup): ${tc}${NC}"; continue; fi
-        if [ "$t" = "$p" ] || [ "${t%/toolchains/*}" = "$t" ] || ! toolchain_name_ok "$tc" || ! is_safe_target "$p"; then
+        if [ "$t" = "$p" ] || [ "${t%/toolchains/*}" = "$t" ] || ! toolchain_name_ok "$tc" || ! rustup_target_ok "$p"; then
             echo "${YELLOW}  skip (unsafe): ${p}${NC}"; continue
         fi
         echo "${DIM}  \$ rustup component remove rust-docs --toolchain ${tc}${NC}"
@@ -3270,20 +3333,21 @@ as_account() {
     fi
 }
 
-# ACCOUNT_PROBE — run as the account by account_path, with the login shell as $0: print
-# the PATH it sets, and kill it at 5 s. The limit has to live in here: sudo gives the
-# probe a pty of its own and relays this terminal's keys to it, so killing only sudo's
-# parent would leave sudo running, feeding a hung shell the keys typed at the next prompt.
-# see docs/DESIGN.md#sudo-accounts
-ACCOUNT_PROBE='"$0" -l -c '\''printf "\nCDM_PATH=%s\n" "$PATH"'\'' & p=$!
+# ACCOUNT_PROBE — run as the account by account_env, with the login shell as $0: print
+# the PATH and RUSTUP_HOME it sets, and kill it at 5 s. The limit has to live in here:
+# sudo gives the probe a pty of its own and relays this terminal's keys to it, so killing
+# only sudo's parent would leave sudo running, feeding a hung shell the keys typed at the
+# next prompt. see docs/DESIGN.md#sudo-accounts
+ACCOUNT_PROBE='"$0" -l -c '\''printf "\nCDM_PATH=%s\nCDM_RUSTUP_HOME=%s\n" "$PATH" "${RUSTUP_HOME-}"'\'' & p=$!
 ( sleep 5; kill -9 "$p" ) >/dev/null 2>&1 & w=$!
 wait "$p"; kill "$w" 2>/dev/null; exit 0'
 
-# account_path <uid> <name> <home> <shell> — the PATH that account's run gets: what
-# its login shell sets, then the usual places, absolute entries only, no repeats.
+# account_env <uid> <name> <home> <shell> — what that account's run takes from its login
+# shell, one NAME=value line each: PATH (what the shell sets, then the usual places,
+# absolute entries only, no repeats), then RUSTUP_HOME when the shell sets an absolute one.
 # see docs/DESIGN.md#sudo-accounts
-account_path() {
-    local uid="$1" name="$2" home="$3" shell="$4" login="" f="$SCAN_DIR/path.$1" out="" e
+account_env() {
+    local uid="$1" name="$2" home="$3" shell="$4" login="" rhome="" f="$SCAN_DIR/path.$1" out="" e
     local -a parts=()
     case "${shell##*/}" in
         zsh|bash|sh|ksh|dash)
@@ -3295,6 +3359,7 @@ account_path() {
                   "LOGNAME=$name" "SHELL=$shell" PATH=/usr/bin:/bin:/usr/sbin:/sbin TERM=dumb \
                   /bin/bash -c "$ACCOUNT_PROBE" "$shell" < /dev/null > "$f" 2>/dev/null 3<&- )
             login=$(sed -n 's/^CDM_PATH=//p' "$f" 2>/dev/null | tail -n 1)
+            rhome=$(sed -n 's/^CDM_RUSTUP_HOME=//p' "$f" 2>/dev/null | tail -n 1)
             rm -f "$f" ;;
     esac
     IFS=: read -r -a parts <<P
@@ -3306,7 +3371,9 @@ P
         case ":$out:" in *":$e:"*) continue ;; esac
         out="${out:+$out:}$e"
     done
-    printf '%s' "$out"
+    printf 'PATH=%s\n' "$out"
+    # Where rustup keeps its toolchains when not in ~/.rustup. see docs/DESIGN.md#rustup-home
+    case "$rhome" in /*) printf 'RUSTUP_HOME=%s\n' "$rhome" ;; esac
 }
 
 # account_ask <name> <i> <n> — between accounts: 0 run, 1 skip, 2 stop.
@@ -3375,7 +3442,7 @@ ROWS
     local free_before=""
     disk_stats && free_before="$DISK_FREE_KB"
 
-    local ran=0 rc path v
+    local ran=0 rc v
     local -a envs args
     i=0
     while [ "$i" -lt "$n" ]; do
@@ -3389,9 +3456,13 @@ ROWS
         echo
         echo "${DIM}━━${NC} ${BOLD}${name}${NC} ${DIM}· $i of $n ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
         as_account "$uid" "$name"
-        path=$(account_path "$uid" "$name" "$home" "$shell")
         # Exactly this crosses over, nothing inherited: no TMPDIR, no other CDM_*.
-        envs=("HOME=$home" "USER=$name" "LOGNAME=$name" "SHELL=$shell" "PATH=$path")
+        envs=("HOME=$home" "USER=$name" "LOGNAME=$name" "SHELL=$shell")
+        while IFS= read -r v; do
+            [ -n "$v" ] && envs+=("$v")
+        done <<ENV
+$(account_env "$uid" "$name" "$home" "$shell")
+ENV
         for v in TERM LANG LC_ALL LC_CTYPE LC_COLLATE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME NO_COLOR; do
             eval "[ -n \"\${$v+x}\" ] && envs+=(\"$v=\${$v}\")"
         done

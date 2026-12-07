@@ -82,7 +82,7 @@ check_mutation 'lexical containment under $HOME dropped' test_safe_target.sh \
     's|case "\$p" in "\$HOME"/\*) : ;; \*) in_user_folder "\$p"; return ;; esac|:|'
 
 check_mutation 'existence check dropped' test_safe_target.sh \
-    's|\[ -e "\$p" \] \|\| return 1|:|'
+    '/^is_safe_target()/,/^}/ s|\[ -e "\$p" \] \|\| return 1|:|'
 
 # Two mutations are deliberately NOT listed here, because is_safe_target's early
 # guards are defense-in-depth and the lexical + physical pair already subsumes
@@ -1014,10 +1014,10 @@ check_mutation 'rows offered with no rustup to remove them' test_rust_toolchains
     's@    RUSTUP_BIN=\$(rustup_bin) || { RUSTUP_BIN=""; return 0; }@    RUSTUP_BIN=$(rustup_bin)@'
 
 check_mutation 'uninstall skips the name check' test_rust_toolchains.sh \
-    's@        if ! toolchain_name_ok "\$tc" || ! is_safe_target "\$p"; then@        if ! is_safe_target "$p"; then@'
+    's@        if ! toolchain_name_ok "\$tc" || ! rustup_target_ok "\$p"; then@        if ! rustup_target_ok "$p"; then@'
 
 check_mutation 'uninstall skips the safety gate' test_rust_toolchains.sh \
-    's@        if ! toolchain_name_ok "\$tc" || ! is_safe_target "\$p"; then@        if ! toolchain_name_ok "$tc"; then@'
+    's@        if ! toolchain_name_ok "\$tc" || ! rustup_target_ok "\$p"; then@        if ! toolchain_name_ok "$tc"; then@'
 
 check_mutation 'uninstall runs with no rustup known' test_rust_toolchains.sh \
     's@        if \[ -z "\$RUSTUP_BIN" \]; then echo@        if false; then echo@'
@@ -1055,10 +1055,10 @@ check_mutation "a linked toolchain's docs are offered" test_rust_docs.sh \
     '/^register_rust_docs()/,/^}/ s@\[ -n "\$m" \] && \[ -d "\$m" \] && \[ ! -L "\$m" \] || continue@[ -n "$m" ] \&\& [ -d "$m" ] || continue@'
 
 check_mutation 'docs removal skips the name check' test_rust_docs.sh \
-    's@ || ! toolchain_name_ok "\$tc" || ! is_safe_target "\$p"; then@ || ! is_safe_target "$p"; then@'
+    's@ || ! toolchain_name_ok "\$tc" || ! rustup_target_ok "\$p"; then@ || ! rustup_target_ok "$p"; then@'
 
 check_mutation 'docs removal skips the safety gate' test_rust_docs.sh \
-    's@ || ! toolchain_name_ok "\$tc" || ! is_safe_target "\$p"; then@ || ! toolchain_name_ok "$tc"; then@'
+    's@ || ! toolchain_name_ok "\$tc" || ! rustup_target_ok "\$p"; then@ || ! toolchain_name_ok "$tc"; then@'
 
 check_mutation 'docs removal runs with no rustup known' test_rust_docs.sh \
     '/^run_rustup_docs_remove()/,/^}/ s@        if \[ -z "\$RUSTUP_BIN" \]; then echo@        if false; then echo@'
@@ -1074,6 +1074,111 @@ check_mutation 'the plan calls a docs removal a DELETE' test_rust_docs.sh \
 
 check_mutation 'details call a docs removal a delete' test_rust_docs.sh \
     's@        rustdocs)   label=@        zzrustdocs) label=@'
+
+# ---- a rustup home outside ~/.rustup (docs/DESIGN.md#rustup-home) ------------
+#
+# RUSTUP_DIR, the @rustup/ token, and in_rustup_home: the rust kinds' one way off
+# $HOME, which only rustup itself goes through. The shared home is sandboxed
+# outside $HOME, so an acceptance there can only come from in_rustup_home.
+
+check_mutation 'RUSTUP_HOME never read' test_rustup_home.sh \
+    's@^RUSTUP_DIR=\$(rustup_dir)$@RUSTUP_DIR=""@'
+
+check_mutation 'rustup_dir: a relative RUSTUP_HOME taken' test_rustup_home.sh \
+    '/^rustup_dir()/,/^}/ s@    case "\$h" in /\*) : ;; \*) return 0 ;; esac@    :@'
+
+check_mutation 'rustup_dir: a ".." taken' test_rustup_home.sh \
+    '/^rustup_dir()/,/^}/ s@    case "\$h" in \*\.\.\*) return 0 ;; esac@    :@'
+
+check_mutation 'rustup_dir: no settings.toml needed' test_rustup_home.sh \
+    '/^rustup_dir()/,/^}/ s@ && \[ -f "\$d/settings.toml" \]@@'
+
+check_mutation 'rustup_dir: a home in $HOME spelled as it resolves' test_rustup_home.sh \
+    '/^rustup_dir()/,/^}/ s@    case "\$d/" in "\$HOME_P"/\*) d=.*@    :@'
+
+check_mutation '@rustup/ token unrecognised' test_rustup_home.sh \
+    's|^        @rustup/\*)$|        @zzrustup/*)|'
+
+check_mutation '@rustup/ expands with no rustup home' test_rustup_home.sh \
+    's|            if \[ -n "\$RUSTUP_DIR" \]; then echo "\$RUSTUP_DIR/\${1#@rustup/}"; else echo "\$1"; fi|            echo "$RUSTUP_DIR/${1#@rustup/}"|'
+
+check_mutation 'in_rustup_home: a home in $HOME accepted' test_rustup_home.sh \
+    's@    case "\$RUSTUP_DIR/" in "\$HOME"/\*|"\$HOME_P"/\*) return 1 ;; esac@    :@'
+
+check_mutation 'in_rustup_home: a home in $HOME_P accepted' test_rustup_home.sh \
+    's@    case "\$RUSTUP_DIR/" in "\$HOME"/\*|"\$HOME_P"/\*) return 1 ;; esac@    case "$RUSTUP_DIR/" in "$HOME"/*) return 1 ;; esac@'
+
+check_mutation 'in_rustup_home: a ".." segment accepted' test_rustup_home.sh \
+    '/^in_rustup_home()/,/^}/ s@    case "\$p" in \*\.\.\*|\*/\.|\*/\./\*) return 1 ;; esac@    case "$p" in */.|*/./*) return 1 ;; esac@'
+
+check_mutation 'in_rustup_home: a "." segment accepted' test_rustup_home.sh \
+    '/^in_rustup_home()/,/^}/ s@    case "\$p" in \*\.\.\*|\*/\.|\*/\./\*) return 1 ;; esac@    case "$p" in *..*) return 1 ;; esac@'
+
+check_mutation 'in_rustup_home: lexical containment dropped' test_rustup_home.sh \
+    's@    case "\$p" in "\$RUSTUP_DIR"/toolchains/?\*) : ;; \*) return 1 ;; esac@    :@'
+
+check_mutation 'in_rustup_home: physical containment dropped' test_rustup_home.sh \
+    's@    case "\$rp/" in "\$RUSTUP_DIR"/toolchains/\*) return 0 ;; \*) return 1 ;; esac@    return 0@'
+
+check_mutation 'in_rustup_home: a missing path accepted' test_rustup_home.sh \
+    '/^in_rustup_home()/,/^}/ s@    \[ -e "\$p" \] || return 1@    :@'
+
+check_mutation 'rustup_target_ok never consults in_rustup_home' test_rustup_home.sh \
+    's@    is_safe_target "\$1" || in_rustup_home "\$1"@    is_safe_target "$1"@'
+
+check_mutation 'rustup_target_ok skips is_safe_target' test_rustup_home.sh \
+    's@    is_safe_target "\$1" || in_rustup_home "\$1"@    in_rustup_home "$1"@'
+
+check_mutation 'scan: the shared home never offered' test_rustup_home.sh \
+    '/^scan_toolchains()/,/^}/ s@                in_rustup_home "\$m" || continue@                continue@'
+
+check_mutation 'scan: off $HOME without in_rustup_home' test_rustup_home.sh \
+    '/^scan_toolchains()/,/^}/ s@                in_rustup_home "\$m" || continue@                :@'
+
+check_mutation 'scan: a read-only toolchains folder offered' test_rustup_home.sh \
+    's@            \[ -w "\$home/toolchains" \] && \[ -w "\$m" \] || continue@            [ -w "$m" ] || continue@'
+
+check_mutation 'scan: a read-only toolchain offered' test_rustup_home.sh \
+    's@            \[ -w "\$home/toolchains" \] && \[ -w "\$m" \] || continue@            [ -w "$home/toolchains" ] || continue@'
+
+check_mutation 'scan: the row never says it is outside your home' test_rustup_home.sh \
+    's@                shared="\${shared:+\$shared\$NL}\$m"@                :@'
+
+check_mutation 'scan: a toolchain both globs match offered twice' test_rustup_home.sh \
+    '/^scan_toolchains()/,/^}/ s@            case "\$NL\$cands\$NL" in \*"\$NL\$m\$NL"\*) continue ;; esac@            :@'
+
+check_mutation 'docs: the shared home never offered' test_rustup_home.sh \
+    '/^register_rust_docs()/,/^}/ s@                in_rustup_home "\$d" || continue@                continue@'
+
+check_mutation 'docs: off $HOME without in_rustup_home' test_rustup_home.sh \
+    '/^register_rust_docs()/,/^}/ s@                in_rustup_home "\$d" || continue@                :@'
+
+check_mutation 'docs: a read-only component list offered' test_rustup_home.sh \
+    's@            \[ -w "\$m/lib/rustlib" \] && \[ -w "\$m/share/doc/rust" \] || continue@            [ -w "$m/share/doc/rust" ] || continue@'
+
+check_mutation 'docs: a read-only docs folder offered' test_rustup_home.sh \
+    's@            \[ -w "\$m/lib/rustlib" \] && \[ -w "\$m/share/doc/rust" \] || continue@            [ -w "$m/lib/rustlib" ] || continue@'
+
+check_mutation 'docs: the row never says they are outside your home' test_rustup_home.sh \
+    's@                out=\$((out + 1))@                :@'
+
+check_mutation 'docs: all outside your home called "some"' test_rustup_home.sh \
+    's@    elif \[ "\$out" -eq "\$n" \]; then@    elif false; then@'
+
+check_mutation 'docs: docs both globs match listed twice' test_rustup_home.sh \
+    '/^register_rust_docs()/,/^}/ s@            case "\$NL\$found\$NL" in \*"\$NL\$d\$NL"\*) continue ;; esac@            :@'
+
+# Three guards are deliberately NOT listed, for the reason given at the top — no
+# input on a stock Mac distinguishes the mutant:
+#
+#   * rustup_dir's `[ "$d" != / ]`: there is no /settings.toml, so the check
+#     after it refuses / anyway.
+#   * in_rustup_home's empty-RUSTUP_DIR guard: the lexical check then needs a
+#     path under /toolchains, which does not exist.
+#   * the "$HOME"/* half of in_rustup_home's home check, alone: when $HOME is
+#     $HOME_P the other half refuses the same homes, and a home spelled under a
+#     $HOME that is not $HOME_P is not a resolved path, so the physical check,
+#     which compares against a resolved parent, refuses everything in it.
 
 # ---- code-sign-clones (docs/DESIGN.md#code-sign-clones) ----------------------
 #
@@ -1217,8 +1322,26 @@ check_mutation 'bootstrap: the copy'"'"'s folder is left behind' test_accounts.s
 check_mutation 'bootstrap: the copy'"'"'s exit status is lost' test_accounts.sh \
     's@^    exit "\$_cdm_rc"$@    exit 0@'
 
+check_mutation 'accounts: RUSTUP_HOME not passed' test_accounts.sh \
+    's@    case "\$rhome" in /\*) printf .*@    :@'
+
+check_mutation 'accounts: a relative RUSTUP_HOME passed' test_accounts.sh \
+    's@    case "\$rhome" in /\*) printf@    case "$rhome" in ?*) printf@'
+
+check_mutation 'accounts: the first RUSTUP_HOME marker taken' test_accounts.sh \
+    's@\(CDM_RUSTUP_HOME=//p.*\) | tail -n 1)$@\1 | head -n 1)@'
+
+check_mutation 'accounts: account_env lines never reach the run' test_accounts.sh \
+    's@            \[ -n "\$v" \] && envs+=("\$v")@            :@'
+
+check_mutation 'accounts: root'"'"'s own RUSTUP_HOME crosses over' test_accounts.sh \
+    's@        for v in TERM LANG @        for v in RUSTUP_HOME TERM LANG @'
+
 check_mutation 'account probe: a hung login shell is never killed' test_account_probe.sh \
     's@( sleep 5; kill -9 "\$p" )@( sleep 5; : )@'
+
+check_mutation 'account probe: RUSTUP_HOME never printed' test_account_probe.sh \
+    's@CDM_PATH=%s\\nCDM_RUSTUP_HOME=%s\\n" "\$PATH" "\${RUSTUP_HOME-}"@CDM_PATH=%s\\n" "$PATH"@'
 
 echo
 printf 'mutations: %d, survived (holes in the tests): %d\n' "$total" "$survived"
