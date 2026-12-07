@@ -19,7 +19,10 @@
 #     ($HOME/.cleandevmac) and mktemp -d's SCAN_DIR, both at cdm's top level.
 #     The sandbox contains the first; cdm's own EXIT trap removes the second,
 #     which is why the cleanup below calls cleanup_on_exit rather than replacing
-#     it.
+#     it. That trap removes whatever folder SCAN_DIR names at exit, though, so
+#     the cleanup also removes the one sourcing made: a test that points
+#     SCAN_DIR into its sandbox (test_scan_dir_sweep.sh) would otherwise leave
+#     an empty cdm.XXXXXX in the real $TMPDIR on every run.
 #
 # Note $HOME and HOME_P deliberately differ here: mktemp -d returns a path under
 # /var (or /tmp), both of which are symlinks on macOS, so HOME_P resolves to
@@ -53,6 +56,11 @@ _cdm_test_cleanup() {
         # actually want.
         cleanup_on_exit >/dev/null 2>&1
     fi
+    # The SCAN_DIR sourcing made, wherever SCAN_DIR points now: only a path of
+    # cdm's own mktemp template.
+    case "${_CDM_SOURCE_SCAN_DIR:-}" in
+        */cdm.??????) rm -rf "$_CDM_SOURCE_SCAN_DIR" 2>/dev/null ;;
+    esac
     # Belt and braces on an rm -rf: only ever remove a path this file minted.
     case "${TEST_HOME:-}" in
         */cdm-test-home.??????) rm -rf "$TEST_HOME" 2>/dev/null ;;
@@ -76,6 +84,7 @@ set --
 CDM_LIB=1 . "$CDM_BIN"
 
 trap _cdm_test_cleanup EXIT
+_CDM_SOURCE_SCAN_DIR="$SCAN_DIR"
 
 # cdm resolved the developer's real /private/var/folders tree at source time, and
 # is_safe_target accepts its C, T and X — where this very sandbox lives ($TMPDIR is
