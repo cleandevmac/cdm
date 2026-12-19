@@ -224,13 +224,14 @@ assert_fail "a glob"                        engine_ok "*"
 
 mkdir -p "$HOME/ne" || exit 1
 
-# A regular file is nonempty by definition — even a zero-byte one. cdm cares
-# whether a path is worth reporting, not how many bytes are in it, and the check
-# is `-f`, not `-s`.
+# A regular file counts only with at least one byte in it: the check is `-s`,
+# not `-f`. Deleting a zero-byte file frees nothing, and some are placeholders a
+# user put there on purpose — an emptied, locked rootfs.img that stops Claude
+# desktop unpacking its 10 GB VM image again — which cdm must not offer back.
 : > "$HOME/ne/empty-file"
 printf 'x' > "$HOME/ne/full-file"
 assert_ok "a regular file with content" is_nonempty "$HOME/ne/full-file"
-assert_ok "an empty regular file is still a file" is_nonempty "$HOME/ne/empty-file"
+assert_fail "an empty regular file frees nothing" is_nonempty "$HOME/ne/empty-file"
 
 # An empty directory. Neither glob matches, so both stay literal and the -e/-L
 # tests fail on the unexpanded pattern itself. This also pins the `!` in

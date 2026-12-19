@@ -291,6 +291,9 @@ check_mutation 'expand_tilde ignores bare ~' test_helpers.sh \
 check_mutation 'is_nonempty misses dotfile-only dirs' test_helpers.sh \
     's|for __e in "\$1"/\* "\$1"/\.\[!\.\]\*; do|for __e in "$1"/*; do|'
 
+check_mutation 'is_nonempty counts zero-byte files' test_helpers.sh \
+    's|{ \[ -s "\$1" \]; return; }|return 0;|'
+
 # ---- display width ---------------------------------------------------------
 
 check_mutation 'wide-char lead byte boundary 227 -> 300' test_text_width.sh \
