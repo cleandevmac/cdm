@@ -66,7 +66,7 @@ cdm
 
 **2. 会重新下载的已安装 SDK 组件** — 全部需要主动勾选，每一行都写明它如何恢复：PlatformIO 已安装的平台与工具链（下一次 `pio run` 会下载所需的部分）；Android NDK、CMake 与 SDK 源码；除最新版之外的所有 Android build-tools 与平台版本；60 天内没人启动过的 AVD 的系统镜像（该行会列出 AVD 名称，镜像重新安装之前该 AVD 无法启动）；以及默认与 stable 之外的每个 Rust 工具链，用 `rustup toolchain uninstall` 移除（该行会列出固定使用它的仓库）。`sdkmanager`、`adb`、模拟器以及 PlatformIO 自己的 `pio` 永远不会被列出。
 
-**3. 旧的 Claude Code 对话记录** — 需要主动勾选：30 天未动过的会话，连同其子代理与工具输出文件，会移到废纸篓。运行中的会话、自动记忆和设置永远不会被动到。历史记录很大时，`cdm` 还会打印 `~/.claude/settings.json` 里该加的键（`desktopSessionCleanupPeriodDays`）：加上后，Claude Code 会自己删除过期的 Desktop 与 Cowork 会话。`cdm` 从不修改那个文件。
+**3. Claude 会话** — 两行都需要主动勾选，都移到废纸篓。*旧的 Claude Code 对话记录*：30 天未动过的会话，连同其子代理与工具输出文件。*已归档的 Claude 会话*：在 Claude 桌面版里手动或自动归档的会话，应用的记录与对话记录一起移到同一个文件夹，结束时会打印一条把它们放回原处的命令。请先退出 Claude。如果它已置顶、还有打开的会话在用它，或者它有自己的 worktree 或工作文件，就会保留。运行中的会话、自动记忆和设置永远不会被动到。历史记录很大时，`cdm` 还会打印 `~/.claude/settings.json` 里该加的键（`desktopSessionCleanupPeriodDays`）：加上后，Claude Code 会自己删除过期的 Desktop 与 Cowork 会话。`cdm` 从不修改那个文件。
 
 **4. Electron、浏览器与应用缓存** — VS Code、Claude（包括每个预览的 webview 缓存，以及可选的 Cowork 虚拟机镜像）、Slack；Chrome、Brave、Edge、Vivaldi 和 Arc 会按浏览器配置文件分别扫描；Firefox；以及崩溃／遥测 SDK 的缓存（Sentry、Crashlytics、Sparkle）。
 
@@ -82,7 +82,7 @@ cdm
 
 - **没有逐项确认，就不会删除任何东西。** 你会先看到计划和大小，然后输入 `y`。
 - **缓存会被永久删除**——它们会在下一次构建时重新生成。
-- **残留的应用数据、被 git 忽略的文件以及旧的 Claude Code 对话记录会移到废纸篓**，因此可以恢复。
+- **残留的应用数据、被 git 忽略的文件、旧的 Claude Code 对话记录以及已归档的 Claude 会话会移到废纸篓**，因此可以恢复。
 - **凡是会移除已安装软件的项目都默认不勾选**——SDK 组件、工具链、模拟器镜像——并且每一行都写明如何恢复。Rust 工具链由 `rustup` 移除，从不使用 `rm`。
 - **无论规则怎么写都绝不碰的位置：** `~/Documents`、`~/Desktop`、`~/Downloads`、`~/Pictures`、`~/.ssh` 和 iCloud Drive。这道防线位于规则引擎之下，规则无法绕过它。
 - **只有被仓库 git 忽略的文件夹才算项目垃圾。** 仅仅匹配 `dist`、`build` 或 `Pods` 这样的名字是不够的——cdm 会用 git 确认该目录既被忽略*又*未被跟踪，所以存放发布脚本、受版本控制的 `build/`，或已提交的 `dist/`，都会原样保留。
@@ -110,7 +110,7 @@ cdm
 
 `cdm` 扫描或清理期间按下的键会被忽略：不会显示出来，并在工作结束时被丢弃，所以误按的 Enter 既不会打开某一行的详情，也不会回答任何提问。
 
-条目按占用从大到小排列。可安全再生的缓存会预先勾选；Maven 仓库、Playwright 浏览器、崩溃日志、已安装的 SDK 组件、旧的 Claude Code 对话记录、项目文件夹和残留的应用数据默认都不勾选——按 `s` 会重置回这套默认选择。
+条目按占用从大到小排列。可安全再生的缓存会预先勾选；Maven 仓库、Playwright 浏览器、崩溃日志、已安装的 SDK 组件、旧的 Claude Code 对话记录、已归档的 Claude 会话、项目文件夹和残留的应用数据默认都不勾选——按 `s` 会重置回这套默认选择。
 
 ## 可编辑的规则
 
@@ -129,7 +129,7 @@ cdm
 
 分类还可以带 `procs`——运行时会重写这些缓存的应用的进程名（`"procs": ["Google Chrome", "Code"]`）。`cdm` 会在请你确认之前列出其中正在运行的应用，因为在应用运行时清除它的缓存，空间马上又会被占回去。名称必须与 `pgrep -x` 完全一致。
 
-少数分类设有 `kind`，由脚本算出要列出的内容：`android-images`（没有任何 AVD 启动的系统镜像）、`android-idle-images`（只被闲置达 `idleDays` 的 AVD 启动的镜像）、`older-versions`（每个 glob 是一组版本，列出除最新版外的全部）、`rust-toolchains`（默认与 stable 之外的工具链）和 `claude-transcripts`（`idleDays` 内未动过的会话，一律移到废纸篓）。它们从 `images` 或 `candidates` 读取 glob，从不读 `paths`，因此不认识该 kind 的旧版 `cdm` 什么也不会列出。
+少数分类设有 `kind`，由脚本算出要列出的内容：`android-images`（没有任何 AVD 启动的系统镜像）、`android-idle-images`（只被闲置达 `idleDays` 的 AVD 启动的镜像）、`older-versions`（每个 glob 是一组版本，列出除最新版外的全部）、`rust-toolchains`（默认与 stable 之外的工具链）、`claude-transcripts`（`idleDays` 内未动过的会话，一律移到废纸篓）和 `claude-archived`（在 Claude 桌面版里归档的会话，一律移到废纸篓）。它们从 `images` 或 `candidates` 读取 glob，从不读 `paths`，因此不认识该 kind 的旧版 `cdm` 什么也不会列出。
 
 ## 选项
 

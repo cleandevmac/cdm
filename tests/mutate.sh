@@ -659,7 +659,10 @@ check_mutation 'unselected categories are probed too' test_running_apps.sh \
     '/^running_selected_apps()/,/^}/ s@\[ "${CAT_SEL\[$i\]}" = "1" \] || continue@[ "${CAT_SEL[$i]}" != "ZZ" ] || continue@'
 
 check_mutation 'pgrep loses -x (Google Chrome Helper would match)' test_running_apps.sh \
-    's|pgrep -xq -U "\$UID" "\$name"|pgrep -q -U "$UID" "$name"|'
+    's|pgrep -axq -U "\$UID" "\$name"|pgrep -aq -U "$UID" "$name"|'
+
+check_mutation 'the app cdm was started from is not seen' test_running_apps.sh \
+    's|pgrep -axq -U "\$UID" "\$name"|pgrep -xq -U "$UID" "$name"|'
 
 # ---- android-images: never offer an image an AVD still boots from ----------
 
@@ -948,6 +951,174 @@ check_mutation 'fresh transcripts are offered' test_claude_history.sh \
 # nothing — the same empty row the guard returns. Verified to survive rather
 # than assumed; the guard keeps the refusal explicit. (register_idle_images'
 # twin is mutated above: its age goes through $(( )), where it is not refused.)
+
+# ---- claude-archived (docs/DESIGN.md#claude-archived) -------------------------
+#
+# Most of these trash a session something still needs, or one with files Claude
+# desktop would then clear for good. The rest break the way back, or hide what
+# the row is about to do.
+
+check_mutation 'claude-archived kind unrecognised' test_claude_archived.sh \
+    's|^        claude-archived)$|        zz-claude-archived)|'
+
+check_mutation 'an open session counts as archived' test_claude_archived.sh \
+    's@if (r && r.isArchived === true) archived@if (r) archived@'
+
+check_mutation 'archived searched for in the text, not read' test_claude_archived.sh \
+    's@r.isArchived === true@text.indexOf("\\"isArchived\\":true") >= 0@'
+
+check_mutation 'any .json beside the records is one' test_claude_archived.sh \
+    's@if (!/^local_\.\*\\\.json\$/\.test(name)) return;@if (!/\\.json$/.test(name)) return;@'
+
+check_mutation "a record's half-written .tmp is one" test_claude_archived.sh \
+    's@if (!/^local_\.\*\\\.json\$/\.test(name)) return;@if (!/^local_.*\\.json/.test(name)) return;@'
+
+check_mutation 'what open records name is not kept' test_claude_archived.sh \
+    's@^      else hold(text);$@@'
+
+check_mutation 'what an unreadable record names is not kept' test_claude_archived.sh \
+    's@^      else hold(text);$@      else if (r) hold(text);@'
+
+check_mutation 'a running archived session is offered' test_claude_archived.sh \
+    "s@hold(read(claude + '/sessions/' + name));@;@"
+
+check_mutation 'the kept ids are never consulted' test_claude_archived.sh \
+    's@ && !a\.ids\.some(function (id) { return held\[id\]; })) return true;@) return true;@'
+
+check_mutation 'one that stays loses a transcript it shares' test_claude_archived.sh \
+    's@^      a\.ids\.forEach(function (id) { held\[id\] = true; });$@@'
+
+check_mutation 'who shares with whom is looked at only once' test_claude_archived.sh \
+    's@^  } while (go\.length < n);$@  } while (false);@'
+
+check_mutation 'a session leaves its earlier transcripts behind' test_claude_archived.sh \
+    's@, r\.priorCliSessionIds, @, @'
+
+check_mutation 'a session leaves its overflow transcripts behind' test_claude_archived.sh \
+    's@, r\.overflowCliSessionIds)@)@'
+
+check_mutation 'a session leaves its unarchived transcript behind' test_claude_archived.sh \
+    's@, r\.unarchivedCliSessionId, @, @'
+
+check_mutation 'a shared transcript is listed twice' test_claude_archived.sh \
+    's@if (!taken\[f\]) { taken\[f\] = true; @{ @'
+
+check_mutation 'a pinned session is offered' test_claude_archived.sh \
+    's@a\.stays = r\.isStarred === true || @a.stays = @'
+
+check_mutation 'a session once pinned stays for good' test_claude_archived.sh \
+    's@a\.stays = r\.isStarred === true || @a.stays = r.isStarred !== undefined || @'
+
+check_mutation 'a half-saved copy stays, and brings the session back' test_claude_archived.sh \
+    "s@^    if (fm\.fileExistsAtPath(\$(a\.path + '\.tmp'))) .*@@"
+
+check_mutation 'a session on another machine is offered' test_claude_archived.sh \
+    's@ || !!r\.sshConfig || @ || @'
+
+check_mutation 'a session with a worktree is offered' test_claude_archived.sh \
+    's@var own = \[r\.worktreePath, @var own = [@'
+
+check_mutation 'one whose worktree was made late is offered' test_claude_archived.sh \
+    's@ r\.worktreeLazy,@@'
+
+check_mutation 'one with a worktree the app kept is offered' test_claude_archived.sh \
+    's@ r\.keptWorktreeLeftover,@@'
+
+check_mutation 'one that went into a worktree is offered' test_claude_archived.sh \
+    's@, r\.enteredWorktree\]@]@'
+
+check_mutation "one with a second folder's worktree is offered" test_claude_archived.sh \
+    's@\.concat(r\.folderWorktrees)$@@'
+
+check_mutation 'a worktree long gone keeps its session' test_claude_archived.sh \
+    's@ || !fm\.fileExistsAtPath(\$(d))) return false;@) return false;@'
+
+check_mutation 'a session with scratch files is offered' test_claude_archived.sh \
+    's@(scratch-workspaces\\/@(zz-workspaces\\/@'
+
+check_mutation 'a session below .claude/worktrees is offered' test_claude_archived.sh \
+    's@|\\\.claude\\/worktrees)@|\\.zz\\/worktrees)@'
+
+check_mutation "git's note of a worktree counts as one" test_claude_archived.sh \
+    's@|\\\.claude\\/worktrees)@|worktrees)@'
+
+check_mutation 'only paths at the top of a record are seen' test_claude_archived.sh \
+    "s@for (var k in v) paths(v\[k\], to);@for (var k in v) if (typeof v[k] === 'string') paths(v[k], to);@"
+
+check_mutation 'a folder that cannot be read counts as empty' test_claude_archived.sh \
+    's@return names\.isNil() || names\.count > 0;@return !names.isNil() \&\& names.count > 0;@'
+
+check_mutation 'an empty scratch folder keeps its session' test_claude_archived.sh \
+    's@return names\.isNil() || names\.count > 0;@return true;@'
+
+check_mutation 'scratch files seen only from the top folder' test_claude_archived.sh \
+    's@if (m) own\.push(m\[0\]);@if (m) own.push(p);@'
+
+check_mutation 'a two-line folder name becomes a path' test_claude_archived.sh \
+    's@return !/\[.x00-.x1f\]/\.test(n);@return true;@'
+
+check_mutation 'a title carries escape codes to the terminal' test_claude_archived.sh \
+    "s@\.replace(/\[.x00-.x1f.x7f-.x9f\]+/g, ' ')@@"
+
+check_mutation 'no records: JavaScript is started anyway' test_claude_archived.sh \
+    '/^archived_sessions()/,/^}/ s@^    \[ "\${#dirs\[\@\]}" -gt 0 \] || return 0$@    :@'
+
+check_mutation "archived sessions take the rule's method and default" test_claude_archived.sh \
+    's@"\$desc" "sessions" 0 \\$@"$desc" "trash" 1 \\@'
+
+check_mutation 'register_archived drops procs' test_claude_archived.sh \
+    's@"\$SCAN_DIR/archived")" "" "\$procs"$@"$SCAN_DIR/archived")" "" ""@'
+
+check_mutation 'archived sessions stay in the old-transcripts row' test_claude_archived.sh \
+    's@^            if (f in own) next$@@'
+
+check_mutation "an earlier scan's list still hides transcripts" test_claude_archived.sh \
+    's@ARCH_GLOBS=""; : > "\$SCAN_DIR/archived"$@ARCH_GLOBS=""@'
+
+check_mutation 'details: smallest session first' test_claude_archived.sh \
+    '/^session_rows()/,/^}/ s@LC_ALL=C sort -rn$@LC_ALL=C sort -n@'
+
+check_mutation 'details: a session sized by its record alone' test_claude_archived.sh \
+    's@else if (\$1 == "P") s += kb\[\$2\]@else if ($1 == "P") s = kb[$2]@'
+
+check_mutation 'the clean takes what changed since the scan' test_claude_archived.sh \
+    '/^run_session_trash()/,/^}/ s@^    \$0 in ok@    1@'
+
+check_mutation 'a record goes though its transcript stayed' test_claude_archived.sh \
+    's@failed=\$((failed + rec)); stuck=1$@failed=$((failed + rec))@'
+
+check_mutation "one stuck transcript keeps the next session's record" test_claude_archived.sh \
+    's@^        \[ "\$rec" -eq 1 \] && stuck=0$@        :@'
+
+check_mutation 'moving to the Trash skips the safety gate' test_claude_archived.sh \
+    '/^trash_into()/,/^}/ s@^    is_safe_target "\$2" || return 1$@    :@'
+
+check_mutation 'the Trash folder loses the paths' test_claude_archived.sh \
+    's@local to="\$1\${2#"\$HOME"}"; to="\${to%/\*}"@local to="$1"@'
+
+check_mutation 'the way back opens ~/Library to other accounts' test_claude_archived.sh \
+    's@quit: ditto ~/\.Trash/\\"\${name}\\" ~@quit: cp -Rp ~/.Trash/\\"${name}\\"/ ~@'
+
+check_mutation 'the plan calls the sessions row a delete' test_claude_archived.sh \
+    's@            trash|sessions) tag=@            trash) tag=@'
+
+check_mutation 'the clean skips the sessions row' test_claude_archived.sh \
+    's@^            if \[ "\$method" = "sessions" \]; then run_session_trash.*@            :@'
+
+check_mutation 'the Trash is emptied after sessions went there' test_claude_archived.sh \
+    's@case "\${CAT_METHOD\[\$i\]}" in emptytrash) echo "\$i" ;; \*)@case "" in x) ;; *)@'
+
+check_mutation 'the clean does not go by clean_order' test_claude_archived.sh \
+    's@^        for i in \$(clean_order); do$@        for i in $(cat_indices); do@'
+
+check_mutation 'the Trash is not emptied first' test_categories.sh \
+    's@case "\${CAT_METHOD\[\$i\]}" in emptytrash) echo "\$i" ;; \*)@case "" in x) ;; *)@'
+
+check_mutation 'the clean takes rows nobody ticked' test_categories.sh \
+    '/^clean_order()/,/^}/ s@^        \[ "\${CAT_SEL\[\$i\]}" = "1" \] || continue$@        :@'
+
+check_mutation 'the run does not say sessions can be restored' test_claude_archived.sh \
+    's@ || \[ "\${CAT_METHOD\[\$i\]}" = "sessions" \] \\$@ \\@'
 
 # ---- the Claude Code history note (docs/DESIGN.md#claude-history) -------------
 
@@ -1305,7 +1476,7 @@ check_mutation 'resolve_patterns: a listed ../ name is copied' test_accounts.sh 
     's@            case "\$val" in '"''"'|\.\*|\*/\*)@            case "$val" in ZZNOMATCH)@'
 
 check_mutation 'running apps: any account'"'"'s copy counts' test_running_apps.sh \
-    's@pgrep -xq -U "\$UID" "\$name"@pgrep -xq "$name"@'
+    's@pgrep -axq -U "\$UID" "\$name"@pgrep -axq "$name"@'
 
 check_mutation 'bootstrap: the rest of the script is not read' test_accounts.sh \
     's@        { printf '"'"'#!/bin/bash\\nset -u\\n'"'"'; cat; } > "\$_cdm_d/cdm"@        { printf '"'"'#!/bin/bash\\nset -u\\n'"'"'; } > "$_cdm_d/cdm"@'

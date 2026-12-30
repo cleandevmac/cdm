@@ -66,7 +66,7 @@ Make sure `~/.local/bin` is on your `PATH` (`export PATH="$HOME/.local/bin:$PATH
 
 **2. Installed SDK pieces that download again** — all opt-in, each row saying how it comes back: PlatformIO's installed platforms and toolchains (the next `pio run` fetches what it needs); the Android NDK, CMake and SDK sources; every Android build-tools and platform version but the newest; the system image of an AVD nobody has started in 60 days (the row names the AVD, which will not boot until the image is reinstalled); every Rust toolchain other than your default and stable, removed with `rustup toolchain uninstall` (the row names any repo that pins it); and each toolchain's offline docs (`rust-docs`, ~0.9 GB apiece), removed with `rustup component remove rust-docs`. Both are found in `~/.rustup` and in the rustup home `RUSTUP_HOME` names, even one several accounts share. `sdkmanager`, `adb`, the emulator and PlatformIO's own `pio` are never offered.
 
-**3. Old Claude Code transcripts** — opt-in: sessions untouched for 30 days, with their subagent and tool-output files, go to the Trash. Running sessions, auto memory and settings are never touched. When the history is large, `cdm` also prints the `~/.claude/settings.json` key (`desktopSessionCleanupPeriodDays`) that makes Claude Code age out its Desktop and Cowork sessions itself — it never edits that file.
+**3. Claude sessions** — two opt-in rows, both to the Trash. *Old Claude Code transcripts*: sessions untouched for 30 days, with their subagent and tool-output files. *Archived Claude sessions*: the ones archived in Claude desktop (by hand or automatically), the app's record of each together with its transcript, in one folder; the run prints the command that puts them back. Quit Claude first. An archived session stays if it is pinned, if an open one still uses it, or if it has a worktree or scratch files of its own. Running sessions, auto memory and settings are never touched. When the history is large, `cdm` also prints the `~/.claude/settings.json` key (`desktopSessionCleanupPeriodDays`) that makes Claude Code age out its Desktop and Cowork sessions itself — it never edits that file.
 
 **4. Electron, browser & app caches** — VS Code (including the agent SDK it downloads), Claude (including per-preview webview caches and, opt-in, the Cowork VM image and the Claude Code builds older than the one it runs), Slack, EasyEDA; Chrome, Brave, Edge, Vivaldi and Arc scanned per browser profile; Firefox; the copy of itself Chrome makes at each launch, which a crashed or killed browser (say, under a test script) leaves behind — never one a running browser may use; installed-update leftovers; crash/telemetry SDK caches (Sentry, Crashlytics, Sparkle); and, opt-in, Chrome's on-device AI models and the aerial wallpaper videos macOS downloads into every account.
 
@@ -82,7 +82,7 @@ Make sure `~/.local/bin` is on your `PATH` (`export PATH="$HOME/.local/bin:$PATH
 
 - **Nothing is deleted without an itemized confirmation.** You see the plan and the sizes, then type `y`.
 - **Caches are deleted permanently** — they regenerate on the next build.
-- **Orphaned app data, git-ignored files and old Claude Code transcripts go to the Trash**, so they are recoverable.
+- **Orphaned app data, git-ignored files, old Claude Code transcripts and archived Claude sessions go to the Trash**, so they are recoverable.
 - **Anything that removes installed software starts unchecked** — SDK pieces, toolchains, emulator images — and its row says how it comes back. Rust toolchains and their offline docs are removed by `rustup`, never by `rm`.
 - **Outside your home folder, cdm itself deletes only in your own temp and cache folders** — the `/private/var/folders` ones macOS keeps for your account — and only the folders a rule names inside them. Not the folders themselves, nor anyone else's. A Rust toolchain in a rustup home that `RUSTUP_HOME` puts outside your home folder, one several accounts can share, is removed only by `rustup`, offered only if you can write to it, and its row says every account that uses that home loses it.
 - **Never touched regardless of what the rules say:** `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/.ssh`, and iCloud Drive. This guard sits below the rule engine — a rule cannot opt out of it.
@@ -111,7 +111,7 @@ After a clean it prints the receipt and asks what next: `r` rescan · `b` buy me
 
 Keys pressed while `cdm` is scanning or cleaning are ignored: they are not echoed and are thrown away when the work finishes, so a stray Enter can neither open a row's details nor answer a prompt.
 
-Items are sorted biggest-first. Safe regenerable caches are pre-selected; the Maven repository, Playwright browsers, crash logs, installed SDK pieces, old Claude Code transcripts, project folders and orphaned app data all start unchecked — `s` resets to that default selection.
+Items are sorted biggest-first. Safe regenerable caches are pre-selected; the Maven repository, Playwright browsers, crash logs, installed SDK pieces, old Claude Code transcripts, archived Claude sessions, project folders and orphaned app data all start unchecked — `s` resets to that default selection.
 
 ## Editable rules
 
@@ -130,7 +130,7 @@ Each category is an object with `icon`, `name`, `desc`, `paths`, `default` (pre-
 
 A category may also carry `procs` — the process names of apps that would rewrite those caches while running (`"procs": ["Google Chrome", "Code"]`). `cdm` names any that are open before asking you to confirm, since clearing a cache under its own app just hands the space straight back. Names must match `pgrep -x` exactly.
 
-A few categories set a `kind`, and the script works out what they offer: `android-images` (system images no AVD boots), `android-idle-images` (images only AVDs idle for `idleDays` boot), `older-versions` (each glob is a family of versions; all but the newest), `rust-toolchains` (toolchains other than the default and stable) and `claude-transcripts` (sessions untouched for `idleDays`, always to the Trash). They take their globs from `images` or `candidates`, never `paths`, so a `cdm` too old to know the kind offers nothing.
+A few categories set a `kind`, and the script works out what they offer: `android-images` (system images no AVD boots), `android-idle-images` (images only AVDs idle for `idleDays` boot), `older-versions` (each glob is a family of versions; all but the newest), `rust-toolchains` (toolchains other than the default and stable), `claude-transcripts` (sessions untouched for `idleDays`, always to the Trash) and `claude-archived` (sessions archived in Claude desktop, always to the Trash). They take their globs from `images` or `candidates`, never `paths`, so a `cdm` too old to know the kind offers nothing.
 
 ## Options
 

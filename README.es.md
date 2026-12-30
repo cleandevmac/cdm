@@ -66,7 +66,7 @@ Asegúrate de que `~/.local/bin` esté en tu `PATH` (`export PATH="$HOME/.local/
 
 **2. Piezas de SDK instaladas que se vuelven a descargar** — todas opcionales, y cada fila dice cómo vuelven: las plataformas y toolchains instalados de PlatformIO (el siguiente `pio run` descarga lo que necesite); el NDK de Android, CMake y las fuentes del SDK; todas las versiones de build-tools y plataformas de Android salvo la más reciente; la imagen de sistema de un AVD que nadie ha arrancado en 60 días (la fila nombra el AVD, que no arrancará hasta reinstalar la imagen); y cada toolchain de Rust que no sea tu predeterminado ni stable, que se quita con `rustup toolchain uninstall` (la fila nombra cualquier repositorio que lo fije). `sdkmanager`, `adb`, el emulador y el propio `pio` de PlatformIO nunca se ofrecen.
 
-**3. Transcripciones antiguas de Claude Code** — opcional: las sesiones sin tocar en 30 días, con sus archivos de subagentes y salidas de herramientas, van a la Papelera. Las sesiones en curso, la memoria automática y la configuración nunca se tocan. Cuando el historial es grande, `cdm` además imprime la clave de `~/.claude/settings.json` (`desktopSessionCleanupPeriodDays`) con la que Claude Code borra por sí mismo las sesiones antiguas de Desktop y Cowork; `cdm` nunca edita ese archivo.
+**3. Sesiones de Claude** — dos filas opcionales, ambas a la Papelera. *Transcripciones antiguas de Claude Code*: las sesiones sin tocar en 30 días, con sus archivos de subagentes y salidas de herramientas. *Sesiones archivadas de Claude*: las archivadas en Claude Desktop (a mano o automáticamente), el registro de la app junto con su transcripción, en una sola carpeta; al terminar, `cdm` imprime el comando que las devuelve a su sitio. Cierra Claude antes. Una sesión archivada se queda si está fijada, si otra abierta aún la usa, o si tiene un worktree o archivos de trabajo propios. Las sesiones en curso, la memoria automática y la configuración nunca se tocan. Cuando el historial es grande, `cdm` además imprime la clave de `~/.claude/settings.json` (`desktopSessionCleanupPeriodDays`) con la que Claude Code borra por sí mismo las sesiones antiguas de Desktop y Cowork; `cdm` nunca edita ese archivo.
 
 **4. Cachés de Electron, navegadores y aplicaciones** — VS Code, Claude (incluidas las cachés de webview de cada vista previa y, opcionalmente, la imagen de la VM de Cowork), Slack; Chrome, Brave, Edge, Vivaldi y Arc analizados por perfil de navegador; Firefox; y cachés de SDK de fallos y telemetría (Sentry, Crashlytics, Sparkle).
 
@@ -82,7 +82,7 @@ Asegúrate de que `~/.local/bin` esté en tu `PATH` (`export PATH="$HOME/.local/
 
 - **No se borra nada sin una confirmación detallada.** Ves el plan y los tamaños, y entonces escribes `y`.
 - **Las cachés se borran de forma permanente**: se regeneran en la siguiente compilación.
-- **Los datos huérfanos de aplicaciones, los archivos ignorados por git y las transcripciones antiguas de Claude Code van a la Papelera**, así que se pueden recuperar.
+- **Los datos huérfanos de aplicaciones, los archivos ignorados por git, las transcripciones antiguas de Claude Code y las sesiones archivadas de Claude van a la Papelera**, así que se pueden recuperar.
 - **Todo lo que quita software instalado empieza sin marcar** — piezas de SDK, toolchains, imágenes del emulador — y su fila dice cómo vuelve. Un toolchain de Rust lo quita `rustup`, nunca `rm`.
 - **Nunca se tocan, digan lo que digan las reglas:** `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/.ssh` y iCloud Drive. Esta protección está por debajo del motor de reglas: una regla no puede saltársela.
 - **Una carpeta solo es basura del proyecto si tu repositorio la ignora en git.** Coincidir con un nombre como `dist`, `build` o `Pods` no basta: cdm comprueba con git que el directorio esté ignorado *y* sin seguimiento, así que un `build/` con scripts de publicación bajo control de versiones o un `dist/` confirmado se quedan como están.
@@ -110,7 +110,7 @@ Después de una limpieza imprime el resumen y pregunta qué sigue: `r` volver a 
 
 Las teclas que pulses mientras `cdm` escanea o limpia se ignoran: no se muestran y se descartan cuando termina el trabajo, así que un Enter suelto no puede abrir los detalles de una fila ni responder a una pregunta.
 
-Los elementos se ordenan de mayor a menor. Las cachés regenerables seguras vienen premarcadas; el repositorio de Maven, los navegadores de Playwright, los registros de fallos, las piezas de SDK instaladas, las transcripciones antiguas de Claude Code, las carpetas de proyectos y los datos de aplicaciones huérfanos empiezan sin marcar. `s` restablece esa selección por defecto.
+Los elementos se ordenan de mayor a menor. Las cachés regenerables seguras vienen premarcadas; el repositorio de Maven, los navegadores de Playwright, los registros de fallos, las piezas de SDK instaladas, las transcripciones antiguas de Claude Code, las sesiones archivadas de Claude, las carpetas de proyectos y los datos de aplicaciones huérfanos empiezan sin marcar. `s` restablece esa selección por defecto.
 
 ## Reglas editables
 
@@ -129,7 +129,7 @@ Cada categoría es un objeto con `icon`, `name`, `desc`, `paths`, `default` (pre
 
 Una categoría también puede llevar `procs`: los nombres de proceso de las apps que reescribirían esas cachés mientras se ejecutan (`"procs": ["Google Chrome", "Code"]`). `cdm` nombra las que estén abiertas antes de pedirte confirmación, porque borrar una caché bajo su propia app solo le devuelve el espacio. Los nombres deben coincidir exactamente con `pgrep -x`.
 
-Algunas categorías fijan un `kind`, y el script calcula lo que ofrecen: `android-images` (imágenes de sistema que ningún AVD arranca), `android-idle-images` (imágenes que solo arrancan AVD inactivos durante `idleDays`), `older-versions` (cada glob es una familia de versiones; todas salvo la más reciente), `rust-toolchains` (toolchains que no son el predeterminado ni stable) y `claude-transcripts` (sesiones sin tocar en `idleDays`, siempre a la Papelera). Toman sus globs de `images` o `candidates`, nunca de `paths`, así que un `cdm` demasiado antiguo para conocer el tipo no ofrece nada.
+Algunas categorías fijan un `kind`, y el script calcula lo que ofrecen: `android-images` (imágenes de sistema que ningún AVD arranca), `android-idle-images` (imágenes que solo arrancan AVD inactivos durante `idleDays`), `older-versions` (cada glob es una familia de versiones; todas salvo la más reciente), `rust-toolchains` (toolchains que no son el predeterminado ni stable), `claude-transcripts` (sesiones sin tocar en `idleDays`, siempre a la Papelera) y `claude-archived` (sesiones archivadas en Claude Desktop, siempre a la Papelera). Toman sus globs de `images` o `candidates`, nunca de `paths`, así que un `cdm` demasiado antiguo para conocer el tipo no ofrece nada.
 
 ## Opciones
 

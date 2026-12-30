@@ -103,8 +103,8 @@ ${YELLOW}What it cleans (all described by editable JSON pattern files):${NC}
   • Developer caches & build artifacts (Xcode, Go, Node, Gradle, Cargo, ...).
   • Installed SDK pieces that download again (PlatformIO toolchains, the
     Android NDK & older build-tools, idle AVDs' system images, extra Rust
-    toolchains, Rust's offline docs) and old Claude Code transcripts — all
-    unchecked.
+    toolchains, Rust's offline docs), old Claude Code transcripts and the
+    sessions archived in Claude desktop — all unchecked.
   • Electron / browser / application caches, and what your own temp folders
     hold (clang's module cache, copies of Chrome a killed browser leaves).
   • Project junk in your repos, grouped per project (node_modules, dist, build,
@@ -114,8 +114,9 @@ ${YELLOW}What it cleans (all described by editable JSON pattern files):${NC}
 
 ${YELLOW}Safety:${NC}
   • Caches & build output regenerate — removing them costs only a re-download/build.
-  • Orphaned app data, git-ignored files and old Claude Code transcripts are
-    moved to the Trash, never hard-deleted, so you can undo.
+  • Orphaned app data, git-ignored files, old Claude Code transcripts and
+    archived Claude sessions are moved to the Trash, never hard-deleted, so
+    you can undo.
   • Nothing runs until you review an itemized plan and confirm.
   • App sandboxes and Apple/system-owned data are never touched.
   • Under sudo each account is scanned and cleaned by its own user, never by
@@ -1035,9 +1036,9 @@ EOF
 # register_transcripts — one category for the Claude Code sessions, in the
 # candidate project folders, whose transcript has not changed in <days> days:
 # each <id>.jsonl and its <id>/ folder of subagent and tool-output files. Never
-# memory/, never a session sessions/*.json says is running, always to the Trash
-# and never pre-selected, whatever the rule says.
-# see docs/DESIGN.md#claude-transcripts
+# memory/, never a session sessions/*.json says is running, never one the archived
+# row already offers; always to the Trash and never pre-selected, whatever the rule
+# says. see docs/DESIGN.md#claude-transcripts
 register_transcripts() {
     local icon="$1" name="$2" desc="$3" globs="$4" days="${5:-}"
     case "$days" in ''|*[!0-9]*) return 0 ;; esac
@@ -1075,11 +1076,13 @@ EOF
     {
         find "${dirs[@]}" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's/^/D /'
         find "${dirs[@]}" -mindepth 1 -maxdepth 1 -type f -name '*.jsonl' -mtime +"$days" 2>/dev/null | sed 's/^/F /'
-    } | LC_ALL=C awk -v live="$live" '
+    } | LC_ALL=C awk -v live="$live" -v arch="$SCAN_DIR/archived" '
+        BEGIN { while ((getline l < arch) > 0) if (substr(l, 1, 2) == "P\037") own[substr(l, 3)] = 1 }
         /^D / { D[substr($0, 3)] = 1; next }
         /^F / {
             f = substr($0, 3); id = f; sub(/.*\//, "", id); sub(/\.jsonl$/, "", id)
             if (length(id) != 36 || id !~ /^[0-9a-fA-F-]+$/ || index(live, "|" id "|")) next
+            if (f in own) next
             print f
             s = substr(f, 1, length(f) - 6); if (s in D) print s
         }' > "$out"
@@ -1089,6 +1092,207 @@ EOF
     add_category "$icon" "$name" "$desc" "trash" 0 "$found"
     local unit=sessions; [ "$n" -eq 1 ] && unit=session
     CAT_SUMMARY[$((N - 1))]="$n $unit"
+}
+
+# ---------------------------------------------------------------------------
+# Archived Claude sessions: Claude desktop's record of each archived session,
+# with the transcripts that record names, moved to the Trash together.
+# see docs/DESIGN.md#claude-archived
+# ---------------------------------------------------------------------------
+ARCH_GLOBS=""   # the rule's record folders, for the second look at clean time
+
+# archived_sessions <globs> — the archived sessions nothing else needs, read from
+# the records in the folders <globs> match: "S<US>day<US>title<US>folder" for each,
+# then "P<US>path" for every transcript and session folder it has and, last, for
+# the record itself, so that no transcript is ever left without one.
+# see docs/DESIGN.md#claude-archived
+archived_sessions() {
+    local pat d
+    local dirs=()
+    while IFS= read -r pat; do
+        [ -n "$pat" ] || continue
+        _glob_matches "$(expand_tilde "$pat")"
+        while IFS= read -r d; do
+            [ -d "$d" ] && dirs[${#dirs[@]}]="$d"
+        done <<EOF
+$_GM
+EOF
+    done <<EOF
+$1
+EOF
+    [ "${#dirs[@]}" -gt 0 ] || return 0
+    osascript -l JavaScript - "$CLAUDE_DIR" "${dirs[@]}" 2>/dev/null <<'JXA'
+function run(argv) {
+  ObjC.import('Foundation');
+  var fm = $.NSFileManager.defaultManager, claude = argv[0];
+  var ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  var archived = [], held = {}, files = {}, taken = {}, out = [];
+  // Names only: one with a control character in it could not be one line of output.
+  function list(d) {
+    return (ObjC.deepUnwrap(fm.contentsOfDirectoryAtPathError($(d), null)) || [])
+      .filter(function (n) { return !/[\x00-\x1f]/.test(n); });
+  }
+  function read(f) {
+    var ns = $.NSString.stringWithContentsOfFileEncodingError($(f), $.NSUTF8StringEncoding, null);
+    return (!ns || (ns.isNil && ns.isNil())) ? '' : ns.js;
+  }
+  function plain(s) { return String(s || '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' '); }
+  function day(ms) {
+    var d = new Date(ms);
+    function two(n) { return ('0' + n).slice(-2); }
+    return isNaN(d) ? '????-??-??' : [d.getFullYear(), two(d.getMonth() + 1), two(d.getDate())].join('-');
+  }
+  // Every id an open record, an unreadable one or a running process names stays.
+  function hold(text) {
+    (text.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).forEach(function (id) { held[id] = true; });
+  }
+  // Every path in a record, however deep.
+  function paths(v, to) {
+    if (typeof v === 'string') { if (v.charAt(0) === '/') to.push(v); }
+    else if (v && typeof v === 'object') for (var k in v) paths(v[k], to);
+    return to;
+  }
+  // A folder that is there and not empty, or that cannot be read to tell.
+  function full(d) {
+    if (typeof d !== 'string' || !fm.fileExistsAtPath($(d))) return false;
+    var names = fm.contentsOfDirectoryAtPathError($(d), null);
+    return names.isNil() || names.count > 0;
+  }
+  // Files the app reaches only through this record: a worktree, wherever it is, or a scratch folder.
+  function ownsFiles(r) {
+    var own = [r.worktreePath, r.worktreeLazy, r.keptWorktreeLeftover, r.enteredWorktree].concat(r.folderWorktrees)
+      .map(function (w) { return w && (w.worktreePath || w.path || w); });
+    paths(r, []).forEach(function (p) {
+      var m = /^.*?\/(scratch-workspaces\/[^\/]+\/[^\/]+|\.claude\/worktrees)\/[^\/]+/.exec(p);
+      if (m) own.push(m[0]);
+    });
+    return own.some(full);
+  }
+  argv.slice(1).forEach(function (d) {
+    list(d).forEach(function (name) {
+      if (!/^local_.*\.json$/.test(name)) return;
+      var text = read(d + '/' + name), r = null;
+      try { r = JSON.parse(text); } catch (e) {}
+      if (r && r.isArchived === true) archived.push({ path: d + '/' + name, r: r });
+      else hold(text);
+    });
+  });
+  list(claude + '/sessions').forEach(function (name) {
+    if (/\.json$/.test(name)) hold(read(claude + '/sessions/' + name));
+  });
+  list(claude + '/projects').forEach(function (p) {
+    list(claude + '/projects/' + p).forEach(function (name) {
+      var id = name.replace(/\.jsonl$/, '');
+      if (ID.test(id)) (files[id] = files[id] || []).push(claude + '/projects/' + p + '/' + name);
+    });
+  });
+  archived.forEach(function (a) {
+    var r = a.r;
+    a.ids = [].concat(r.cliSessionId, r.unarchivedCliSessionId, r.priorCliSessionIds, r.overflowCliSessionIds)
+      .filter(function (id) { return ID.test(id); });
+    // Pinned, from another machine, or with files of its own.
+    a.stays = r.isStarred === true || !!r.sshConfig || ownsFiles(r);
+  });
+  // One that stays keeps its transcripts, also from an archived one that shares them.
+  var go = archived, n;
+  do {
+    n = go.length;
+    go = go.filter(function (a) {
+      if (!a.stays && !a.ids.some(function (id) { return held[id]; })) return true;
+      a.ids.forEach(function (id) { held[id] = true; });
+      return false;
+    });
+  } while (go.length < n);
+  go.forEach(function (a) {
+    var r = a.r;
+    out.push(['S', day(r.lastActivityAt || r.createdAt), plain(r.title) || '(untitled)', plain(r.cwd)].join('\x1f'));
+    a.ids.forEach(function (id) {
+      (files[id] || []).forEach(function (f) {
+        if (!taken[f]) { taken[f] = true; out.push('P\x1f' + f); }
+      });
+    });
+    // A save cut short: the app makes it a record again once the record is gone.
+    if (fm.fileExistsAtPath($(a.path + '.tmp'))) out.push('P\x1f' + a.path + '.tmp');
+    out.push('P\x1f' + a.path);
+  });
+  return out.join('\n');
+}
+JXA
+}
+
+# register_archived — one row for those sessions: always the "sessions" method,
+# which moves them to the Trash, and never pre-selected, whatever the rule says.
+register_archived() {
+    local icon="$1" name="$2" desc="$3" globs="$4" procs="${5:-}" n unit=sessions
+    ARCH_GLOBS="$globs"
+    archived_sessions "$globs" > "$SCAN_DIR/archived"
+    n=$(grep -c '^S' "$SCAN_DIR/archived")
+    [ "$n" -gt 0 ] || return 0
+    add_category "$icon" "$name" "$desc" "sessions" 0 \
+        "$(LC_ALL=C awk -F'\037' '$1 == "P" { print $2 }' "$SCAN_DIR/archived")" "" "$procs"
+    [ "$n" -eq 1 ] && unit=session
+    CAT_SUMMARY[$((N - 1))]="$n $unit"
+}
+
+# session_rows — "<KiB><US>day<US>title<US>folder" for each session of the last
+# scan, biggest first: the details view, since file names here are only ids.
+session_rows() {
+    LC_ALL=C awk -F'\037' '$1 == "P" { print $2 }' "$SCAN_DIR/archived" | tr '\n' '\0' \
+        | xargs -0 du -sk 2>/dev/null | LC_ALL=C awk -F'\037' -v f="$SCAN_DIR/archived" '
+            { i = index($0, "\t"); kb[substr($0, i + 1)] = substr($0, 1, i - 1) }
+            END {
+                while ((getline < f) > 0) {
+                    if ($1 == "S") { if (n++) print s FS row; row = $2 FS $3 FS $4; s = 0 }
+                    else if ($1 == "P") s += kb[$2]
+                }
+                if (n) print s FS row
+            }' | LC_ALL=C sort -rn
+}
+
+# trash_into <folder> <path> — move a path is_safe_target accepts into <folder>,
+# at the place it had below $HOME.
+trash_into() {
+    local to="$1${2#"$HOME"}"; to="${to%/*}"
+    is_safe_target "$2" || return 1
+    [ -d "$to" ] || mkdir -p "$to" 2>/dev/null || return 1
+    mv "$2" "$to/" 2>/dev/null && [ ! -e "$2" ]
+}
+
+# run_session_trash <paths> — move the row's sessions into one new folder in the
+# Trash that keeps their paths, so a single ditto puts them back. Looks again first:
+# a session unarchived or resumed while the menu was open stays. A record goes after
+# its transcripts, and stays when one of them would not move.
+# see docs/DESIGN.md#claude-archived
+run_session_trash() {
+    local now="$SCAN_DIR/archived_now" name p rec all gone=0 failed=0 stuck=0
+    name="Archived Claude sessions $(date +%Y%m%d-%H%M%S)"
+    archived_sessions "$ARCH_GLOBS" > "$now"
+    while IFS= read -r p; do
+        [ -n "$p" ] && [ -e "$p" ] || continue
+        case "$p" in */local_*.json) rec=1 ;; *) rec=0 ;; esac
+        if [ "$rec" -eq 1 ] && [ "$stuck" -eq 1 ]; then
+            failed=$((failed + 1))
+        elif trash_into "$HOME/.Trash/$name" "$p"; then
+            gone=$((gone + rec))
+        else
+            echo "${RED}  failed to trash:${NC} ${p/#$HOME/~}"
+            failed=$((failed + rec)); stuck=1
+        fi
+        [ "$rec" -eq 1 ] && stuck=0
+    done <<EOF
+$(printf '%s\n' "$1" | LC_ALL=C awk -v f="$now" '
+    BEGIN { while ((getline l < f) > 0) if (substr(l, 1, 2) == "P\037") ok[substr(l, 3)] = 1 }
+    $0 in ok')
+EOF
+    all=$(printf '%s\n' "$1" | grep -c '/local_[^/]*\.json$')
+    if [ "$gone" -gt 0 ]; then
+        echo "${GREEN}  trashed:${NC} ${gone} of ${all} sessions, in ~/.Trash/${name}"
+        echo "${DIM}  to undo, with Claude quit: ditto ~/.Trash/\"${name}\" ~${NC}"
+    fi
+    [ "$failed" -gt 0 ] && echo "${YELLOW}  kept:${NC} ${failed} with a file that would not move"
+    [ $((all - gone - failed)) -gt 0 ] &&
+        echo "${YELLOW}  left alone:${NC} $((all - gone - failed)) that changed since the scan"
+    return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -1208,6 +1412,7 @@ load_patterns() {
     ORPH_LOC_PATH=(); ORPH_LOC_STRIP=(); SKIP_PREFIXES=(); SHARED_COMPONENTS=()
     ORPH_APP_ID=(); ORPH_APP_NAME=(); ORPH_APP_NOTE=(); ORPH_APP_PATHS=(); ORPH_APP_OPT=()
     ORPH_KEEP_PATH=(); ORPH_KEEP_CMD=()
+    ARCH_GLOBS=""; : > "$SCAN_DIR/archived"
     PARSED_OK=0
 
     # Pattern files are every staged *.json except index.json and the exact
@@ -1257,6 +1462,9 @@ flush_pattern_category() {
         claude-transcripts)
             # see docs/DESIGN.md#claude-transcripts
             register_transcripts "$cicon" "$cname" "$cdesc" "$ccands" "$cdays" ;;
+        claude-archived)
+            # see docs/DESIGN.md#claude-archived
+            register_archived "$cicon" "$cname" "$cdesc" "$ccands" "$cprocs" ;;
         code-sign-clones)
             # see docs/DESIGN.md#code-sign-clones
             register_clones "$cicon" "$cname" "$cdefault" "$cdesc" "$ccands" ;;
@@ -2890,6 +3098,7 @@ show_details() {
         rustup)     label="${RED}uninstall with 'rustup toolchain uninstall'${NC}" ;;
         rustdocs)   label="${RED}remove with 'rustup component remove rust-docs'${NC}" ;;
         clones)     label="${RED}delete permanently — no running copy of the app uses them${NC}" ;;
+        sessions)   label="${YELLOW}move to one folder in the Trash (recoverable)${NC}" ;;
         project)    label="${RED}delete build/dep dirs${NC} + ${YELLOW}Trash other git-ignored (recoverable)${NC}" ;;
         *)          label="${RED}delete permanently${NC}" ;;
     esac
@@ -2933,6 +3142,14 @@ EOF
         done <<EOF
 ${CAT_PATHS[$i]}
 EOF
+    elif [ "${CAT_METHOD[$i]}" = "sessions" ]; then
+        printf '%s\n' "${CAT_SUMMARY[$i]}, biggest first — size, last used, title, folder:"
+        local kb day title where
+        while IFS=$'\x1f' read -r kb day title where; do
+            n=$((n + 1))
+            [ "$n" -gt 200 ] && { printf '  %s\n' "${DIM}... and more${NC}"; break; }
+            printf '  %9s  %s  %s  %s\n' "$(human_kb "$kb")" "$day" "$title" "${DIM}${where/#$HOME/~}${NC}"
+        done < <(session_rows)
     else
         printf '%s\n' "Paths:"
         while IFS= read -r p; do
@@ -2955,7 +3172,8 @@ select_safe() { local i; for i in $(cat_indices); do CAT_SEL[$i]="${CAT_DEFAULT[
 # running and own a cache the user selected, so the confirm can name them. The
 # names come from each rule's "procs"; the script knows no app names of its own.
 # `pgrep -x` matches the process name exactly, so "Google Chrome" does not also
-# match its "Google Chrome Helper" children.
+# match its "Google Chrome Helper" children; `-a` also finds the app whose own
+# terminal cdm was started from, which pgrep otherwise leaves out.
 # see docs/DESIGN.md#running-app-check
 running_selected_apps() {
     local i name running="" seen=""
@@ -2969,7 +3187,7 @@ running_selected_apps() {
             seen="${seen}|$name|"
             # This account's own copy only: another account's Chrome does not
             # rewrite this account's caches.
-            if pgrep -xq -U "$UID" "$name" 2>/dev/null; then running="${running:+$running, }$name"; fi
+            if pgrep -axq -U "$UID" "$name" 2>/dev/null; then running="${running:+$running, }$name"; fi
         done <<EOF
 ${CAT_PROCS[$i]}
 EOF
@@ -3018,6 +3236,18 @@ delete_path() {
     return 0
 }
 
+# clean_order — the selected rows in the order they are cleaned: as in the menu, but
+# the one that empties the Trash first, so that it cannot erase what this run moves
+# there. see docs/DESIGN.md#trash-first
+clean_order() {
+    local i later=""
+    for i in $(cat_indices); do
+        [ "${CAT_SEL[$i]}" = "1" ] || continue
+        case "${CAT_METHOD[$i]}" in emptytrash) echo "$i" ;; *) later="$later$i$NL" ;; esac
+    done
+    printf '%s' "$later"
+}
+
 empty_trash() {
     local trash_dir="$HOME/.Trash" item
     [ -d "$trash_dir" ] || { echo "${DIM}  Trash is already empty.${NC}"; return; }
@@ -3037,7 +3267,7 @@ print_plan() {
         [ "${CAT_SEL[$i]}" = "1" ] || continue
         local tag
         case "${CAT_METHOD[$i]}" in
-            trash)      tag="${YELLOW}→ Trash   ${NC}" ;;
+            trash|sessions) tag="${YELLOW}→ Trash   ${NC}" ;;
             emptytrash) tag="${RED}EMPTY TRASH${NC}"; PLAN_HAS_PERMANENT=1 ;;
             container)  tag="${RED}PRUNE     ${NC}"; PLAN_HAS_PERMANENT=1 ;;
             rustup)     tag="${RED}UNINSTALL ${NC}"; PLAN_HAS_PERMANENT=1 ;;
@@ -3099,7 +3329,7 @@ run_cleanup() {
     if [ -n "$running" ]; then
         echo
         echo "${YELLOW}⚠  Still running: ${running}${NC}"
-        echo "${DIM}Quit first so they don't rewrite the caches you're about to delete, then reopen after the clean.${NC}"
+        echo "${DIM}Quit first so they don't write back what you're about to clean, then reopen after the clean.${NC}"
     fi
 
     # --dry-run stops here, before any confirmation or deletion. Every caller
@@ -3142,8 +3372,7 @@ run_cleanup() {
         [ -n "${CDM_SUDO_BY:-}" ] && echo "Run with sudo by $CDM_SUDO_BY"
         echo "=================================================="
         local i method p
-        for i in $(cat_indices); do
-            [ "${CAT_SEL[$i]}" = "1" ] || continue
+        for i in $(clean_order); do
             method="${CAT_METHOD[$i]}"
             echo "${BLUE}▸ ${CAT_NAME[$i]}${NC}"
             if [ "$method" = "emptytrash" ]; then empty_trash; continue; fi
@@ -3151,6 +3380,7 @@ run_cleanup() {
             if [ "$method" = "rustup" ]; then run_rustup_uninstall "${CAT_PATHS[$i]}"; continue; fi
             if [ "$method" = "rustdocs" ]; then run_rustup_docs_remove "${CAT_PATHS[$i]}"; continue; fi
             if [ "$method" = "clones" ]; then run_clone_delete "${CAT_PATHS[$i]}"; continue; fi
+            if [ "$method" = "sessions" ]; then run_session_trash "${CAT_PATHS[$i]}"; continue; fi
             if [ "$method" = "project" ]; then
                 # Per-project categories carry a per-path method (rm vs trash);
                 # pair each path with its method (US-joined) and act accordingly.
@@ -3189,7 +3419,7 @@ EOF
     local i
     for i in $(cat_indices); do
         [ "${CAT_SEL[$i]}" = "1" ] || continue
-        if [ "${CAT_METHOD[$i]}" = "trash" ] \
+        if [ "${CAT_METHOD[$i]}" = "trash" ] || [ "${CAT_METHOD[$i]}" = "sessions" ] \
            || { [ "${CAT_METHOD[$i]}" = "project" ] && printf '%s\n' "${CAT_PMETHOD[$i]}" | grep -qx 'trash'; }; then
             echo "Items moved to the Trash can be restored from there."
             break

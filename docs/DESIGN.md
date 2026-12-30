@@ -25,7 +25,8 @@ What it does:
      app copies a killed Chrome leaves behind.
   2. Offers, unchecked, installed SDK pieces that download again (PlatformIO
      toolchains, Android NDK and older build-tools, idle AVDs' system images,
-     extra Rust toolchains, Rust's offline docs) and old Claude Code transcripts.
+     extra Rust toolchains, Rust's offline docs), old Claude Code transcripts and
+     the sessions archived in Claude desktop.
   3. Clears project junk in your repos (node_modules, dist, build, target,
      __pycache__, or anything your .gitignore ignores).
   4. Surfaces leftover data from apps that are no longer installed.
@@ -37,9 +38,10 @@ folder, or downloads them, so it also runs standalone:
   curl -sSL https://github.com/cleandevmac/cdm/releases/latest/download/cdm | bash
 
 Nothing is deleted without an itemized confirmation. Caches / build output are
-removed permanently (they regenerate); orphaned app data, git-ignored files and
-old Claude Code transcripts are moved to the Trash so they can be restored; a
-Rust toolchain, or a toolchain's offline docs, is removed by rustup itself.
+removed permanently (they regenerate); orphaned app data, git-ignored files, old
+Claude Code transcripts and archived Claude sessions are moved to the Trash so
+they can be restored; a Rust toolchain, or a toolchain's offline docs, is removed
+by rustup itself.
 --dry-run only looks.
 
 <a id="sudo-accounts"></a>
@@ -694,9 +696,14 @@ entry naming an app that does not exist simply never matches. So a bad `procs`
 entry costs a *missing* warning, never a false one — the failure is always
 toward silence, never toward nagging.
 
-The probe is `pgrep -xq -U "$UID"`: this account's own processes only. With
+The probe is `pgrep -axq -U "$UID"`: this account's own processes only. With
 several accounts logged in at once, another account's Chrome does not rewrite
 this account's caches and must not trigger "quit Chrome first".
+
+The `-a` is for the app cdm was started from. macOS's pgrep leaves its own
+ancestors out of the answer unless asked for them, so in VS Code's integrated
+terminal, or Claude desktop's, the one app sure to be running was the one never
+named.
 
 <a id="android-images"></a>
 ## Unused Android system images
@@ -728,9 +735,9 @@ It does not know the kind, falls through to plain `register_paths` on
 ones in use. With them in a field it has never heard of, it registers
 nothing. `tests/test_android_images.sh` pins that fallback too. Every kind
 added since — [android-idle-images](#android-idle-images),
-[older-versions](#older-versions), [rust-toolchains](#rust-toolchains) and
-[claude-transcripts](#claude-transcripts) — keeps the same rule, with its globs
-in `images` or `candidates`.
+[older-versions](#older-versions), [rust-toolchains](#rust-toolchains),
+[claude-transcripts](#claude-transcripts) and [claude-archived](#claude-archived)
+— keeps the same rule, with its globs in `images` or `candidates`.
 
 <a id="android-idle-images"></a>
 ## System images of idle AVDs
@@ -996,6 +1003,8 @@ fenced harder than any other:
 - **Never a running session.** `sessions/<pid>.json`, beside `projects/`,
   names each running session's id; a listed id is skipped whether or not its
   process is still alive, since a crash leaves the file until the next launch.
+- **Never what the archived row offers.** A transcript can be old and archived
+  at once; [claude-archived](#claude-archived) lists it with the app's record.
 - **Age is the transcript's mtime.** Claude Code appends to it on every
   message, so it is when the session last ran.
 
@@ -1007,8 +1016,97 @@ the whole string on every append). The row's size had the same problem, see
 offers nothing.
 
 Until this row, the READMEs and the landing page promised that cdm never
-touches `~/.claude`. That still holds for everything in it but old transcripts,
-and for those only when the user ticks the row.
+touches `~/.claude`. That still holds for everything in it but old transcripts
+and those of [archived sessions](#claude-archived), and for both only when the
+user ticks the row.
+
+<a id="claude-archived"></a>
+## Sessions archived in Claude desktop
+
+Archiving a session in Claude desktop, by hand or by its auto-archive, hides it
+and deletes nothing, so the archive only grows: 1,701 of 2,136 sessions on the
+Mac this was written for.
+`claude-archived` offers them all in one unchecked row, for the Trash, whatever
+the rule's `method` and `default` say.
+
+A session there is kept in two places. The app has a record of each,
+`claude-code-sessions/<account>/<org>/local_<uuid>.json`, with its title, its
+folder, `isArchived`, and the ids of the transcripts it wrote. Claude Code has
+the transcripts, in `~/.claude/projects`. The ids are in four fields —
+`cliSessionId`, `unarchivedCliSessionId`, `priorCliSessionIds` and
+`overflowCliSessionIds` — the same four the app reads to tell which transcripts
+a record owns.
+
+- **The record goes with its transcripts, and after them.** The app lists a
+  transcript that no record names as a session started in a terminal. Moving the
+  record alone would bring an archived session back, without its title. So the
+  record moves last, and stays when one of its transcripts would not move. A save
+  cut short leaves a `local_<uuid>.json.tmp` beside it, which the app turns into
+  a record again at launch when the record is missing; that moves along too.
+- **Most have only the record left.** Claude Code ages transcripts out and the
+  app keeps the record: 61 of those 1,701 still had a transcript. The row is
+  about the list as much as the space.
+
+What it leaves alone:
+
+- **A session something else names.** Every id in a record that is not archived,
+  in one that does not parse, and in a `sessions/<pid>.json` (a running process)
+  is held, and an archived session that uses a held id stays whole. What stays
+  holds its own ids too, so two archived sessions that share a transcript go
+  together or not at all. Those files are searched as text, not by field: a field
+  a later version adds can then only keep a session, never lose one. The records
+  of every account are read before any session is offered, because they all share
+  one `~/.claude/projects`.
+- **A session with files of its own**: a worktree or a scratch workspace with
+  something in it. The app reaches both only through the record. It deletes a
+  scratch folder for good a week after its last change once no record names it,
+  and it offers to discard a worktree it kept for uncommitted work from the
+  archived session. Five fields name a worktree: `worktreePath`, `worktreeLazy`,
+  `keptWorktreeLeftover` (a folder still there after the app let its worktree
+  go), `enteredWorktree` and `folderWorktrees`.
+  Beside them, any path in the record that runs through
+  `scratch-workspaces/<account>/<org>/<name>` or `.claude/worktrees/<name>`
+  counts, whatever its field: `scratchFilesLeftIn`, `scratchLeft` and
+  `scratchCarried` each name such a folder, and the app keeps adding fields.
+  `.git/worktrees/<name>`, which `gitAnchors` names, does not count: git keeps it
+  after the worktree is gone. An empty folder keeps nothing, and one that cannot
+  be read keeps its session.
+- **A pinned session** (`isStarred`). The app's own delete skips one too: a pin
+  says keep.
+- **A session that ran on another machine** (`sshConfig`): its transcript is
+  there, not here.
+- **Cowork sessions** (`local-agent-mode-sessions`). Their folders also hold what
+  the session made, and there was none here to check a rule against.
+- **The copy on claude.ai** of a session used with Remote Control. The app's own
+  delete asks the server to remove it; cdm sends nothing anywhere.
+- **`archived-sessions.idx`**, beside the records: which of them the app can load
+  late. It takes its list from the records and writes this again after each load.
+
+**One folder in the Trash.** `move_to_trash` would leave 1,701 files loose in the
+Trash, named by id, with nothing to say where they came from. `run_session_trash`
+makes one folder, `Archived Claude sessions <date>-<time>`, and keeps each path
+below `$HOME` inside it, so one command puts everything back. The run prints it:
+`ditto <folder> ~`. Not `cp -Rp`, which also sets the modes of folders that
+already exist. The ones cdm makes in the Trash have the default modes, and
+`~/Library` would come back readable by every other account.
+
+**A second look.** A session can be unarchived or resumed while the menu is open.
+The clean reads the records again and moves only what both reads offered.
+
+**Quit the app first.** It reads its list when it starts, so a clean while it runs
+does not show until the next launch. The rule names `Claude` in `procs`
+(see [the running-app check](#running-app-check)).
+
+**Beside the old-transcripts row.** `register_transcripts` leaves out what this
+row offers, listed in `$SCAN_DIR/archived`, so a transcript is offered and counted
+once. That makes the order of the two rules matter: this one comes first.
+`load_patterns` empties the list, or one left by an earlier scan would go on
+hiding transcripts after the rule that made it is gone.
+
+One `osascript` reads every record, about two seconds for 1,500 of them; bash
+would need a process for each. It starts only when a record folder exists. The
+clean goes path by path instead, so that each passes `is_safe_target`: 17 seconds
+for 1,700 sessions on a busy Mac.
 
 <a id="project-scanning"></a>
 ## Project-junk scanning
@@ -1603,6 +1701,15 @@ a trapped SIGWINCH (terminal resize) fires, that wake carries no key; absorb it
 so a resize never dismisses a "press any key" prompt. (On bash 3.2 read simply
 restarts, so this just blocks until a key — same intended effect.) Stops on a
 real key or on stdin EOF.
+
+<a id="trash-first"></a>
+## Emptying the Trash comes first
+
+Rows are cleaned in menu order, biggest first, except the one that empties the
+Trash. After a row that moves things there it would erase them for good, in the
+same run that calls them recoverable, and `a` ticks both. So `clean_order` puts it
+first: it erases what was in the Trash before the run, as its row says, and what
+the run moves there stays.
 
 <a id="rotate-log"></a>
 ## rotate_log

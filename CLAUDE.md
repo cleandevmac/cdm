@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-CleanDevMac (`cdm`) is a single ~3600-line bash script that reclaims disk space on macOS from
+CleanDevMac (`cdm`) is a single ~3900-line bash script that reclaims disk space on macOS from
 developer caches, build artifacts, per-repo project junk, Docker/Podman, and orphaned app data.
 `cdm` is the whole program — `rules/*.json` is its data. There is no build step and no dependency
 manifest. Tests live in `tests/` and are plain bash with no framework behind them (see Commands).
@@ -125,8 +125,8 @@ change; the README and landing page both promise this, so preserve it.
 A category object is `icon`, `name`, `desc`, `method`, `default`, `paths`, and optionally `procs`:
 
 - `method` — `rm` (permanent; the target regenerates) or `trash` (recoverable). Also `project`,
-  `container`, `rustup`, `rustdocs` and `clones`, which the script synthesizes rather than reading
-  verbatim.
+  `container`, `rustup`, `rustdocs`, `clones` and `sessions`, which the script synthesizes rather
+  than reading verbatim.
 - `default` — whether it arrives pre-selected. `s` in the TUI resets to these.
 - `desc` — the *why*, shown next to the row.
 - `procs` — optional; macOS process names of the apps that rewrite this category's caches while
@@ -146,9 +146,12 @@ A category object is `icon`, `name`, `desc`, `method`, `default`, `paths`, and o
   toolchain's installed rust-docs component; method forced to `rustdocs`, removed with `rustup
   component remove`), `code-sign-clones` (the app copies a killed Chromium browser leaves in the
   user folder's `X`; method forced to `clones`, never one a running browser may use, sized by
-  `register_clones` rather than du) and `claude-transcripts` (sessions untouched for
-  `idleDays`; always `trash`, never pre-selected, whatever the rule says). Each has its section
-  in `docs/DESIGN.md`.
+  `register_clones` rather than du), `claude-transcripts` (sessions untouched for
+  `idleDays`; always `trash`, never pre-selected, whatever the rule says) and `claude-archived`
+  (sessions archived in Claude desktop, read from its records; method forced to `sessions`, which
+  moves them into one folder in the Trash, never pre-selected; its rule must come before
+  `claude-transcripts`, which leaves out what it offers). Each has its section in
+  `docs/DESIGN.md`.
 - A path may start with `@cache/`, `@temp/` or `@boot-temp/` instead of `~/`: the user's own
   `C`, `T` and `X` under `/private/var/folders` (see Safety below). Or with `@rustup/`:
   `RUSTUP_DIR`, the rustup home `RUSTUP_HOME` names, which only the two rust kinds reach off

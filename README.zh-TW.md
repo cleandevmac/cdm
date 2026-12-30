@@ -66,7 +66,7 @@ cdm
 
 **2. 會重新下載的已安裝 SDK 元件** — 全部需要自行勾選，每一列都寫明它如何回來：PlatformIO 已安裝的平台與工具鏈（下一次 `pio run` 會下載需要的部分）；Android NDK、CMake 與 SDK 原始碼；除最新版以外的所有 Android build-tools 與平台版本；60 天內沒人啟動過的 AVD 的系統映像檔（該列會列出 AVD 名稱，重新安裝映像檔之前該 AVD 無法啟動）；以及預設與 stable 以外的每個 Rust 工具鏈，以 `rustup toolchain uninstall` 移除（該列會列出固定使用它的儲存庫）。`sdkmanager`、`adb`、模擬器以及 PlatformIO 自己的 `pio` 永遠不會被列出。
 
-**3. 舊的 Claude Code 對話紀錄** — 需要自行勾選：30 天沒動過的工作階段，連同其子代理與工具輸出檔案，會移到垃圾桶。執行中的工作階段、自動記憶與設定永遠不會被動到。歷史紀錄很大時，`cdm` 還會印出 `~/.claude/settings.json` 該加的鍵（`desktopSessionCleanupPeriodDays`）：加上之後，Claude Code 會自行刪除過期的 Desktop 與 Cowork 工作階段。`cdm` 從不修改那個檔案。
+**3. Claude 工作階段** — 兩列都需要自行勾選，都會移到垃圾桶。*舊的 Claude Code 對話紀錄*：30 天沒動過的工作階段，連同其子代理與工具輸出檔案。*已封存的 Claude 工作階段*：在 Claude 桌面版裡手動或自動封存的工作階段，應用程式的紀錄與對話紀錄一起移到同一個資料夾，結束時會印出一行把它們放回原處的指令。請先結束 Claude。如果它已釘選、還有開啟中的工作階段在用它，或它有自己的 worktree 或工作檔案，就會保留。執行中的工作階段、自動記憶與設定永遠不會被動到。歷史紀錄很大時，`cdm` 還會印出 `~/.claude/settings.json` 該加的鍵（`desktopSessionCleanupPeriodDays`）：加上之後，Claude Code 會自行刪除過期的 Desktop 與 Cowork 工作階段。`cdm` 從不修改那個檔案。
 
 **4. Electron、瀏覽器與應用程式快取** — VS Code、Claude（包括每個預覽的 webview 快取，以及可選的 Cowork 虛擬機器映像檔）、Slack；Chrome、Brave、Edge、Vivaldi 與 Arc 會依瀏覽器設定檔分別掃描；Firefox；以及當機／遙測 SDK 的快取（Sentry、Crashlytics、Sparkle）。
 
@@ -82,7 +82,7 @@ cdm
 
 - **沒有逐項確認，就不會刪除任何東西。** 你會先看到計畫與大小，然後輸入 `y`。
 - **快取會被永久刪除**——它們會在下次建置時重新產生。
-- **殘留的應用程式資料、被 git 忽略的檔案以及舊的 Claude Code 對話紀錄會移到垃圾桶**，因此可以救回。
+- **殘留的應用程式資料、被 git 忽略的檔案、舊的 Claude Code 對話紀錄以及已封存的 Claude 工作階段會移到垃圾桶**，因此可以救回。
 - **凡是會移除已安裝軟體的項目都預設不勾選**——SDK 元件、工具鏈、模擬器映像檔——且每一列都寫明如何回來。Rust 工具鏈由 `rustup` 移除，從不使用 `rm`。
 - **無論規則怎麼寫都絕不碰的位置：** `~/Documents`、`~/Desktop`、`~/Downloads`、`~/Pictures`、`~/.ssh` 與 iCloud 雲碟。這道防線位在規則引擎之下，規則無法繞過它。
 - **只有被儲存庫 git 忽略的資料夾才算專案垃圾。** 只符合 `dist`、`build` 或 `Pods` 這類名稱並不夠——cdm 會用 git 確認該目錄既被忽略*又*未被追蹤，因此存放發佈腳本、受版本控制的 `build/`，或已提交的 `dist/`，都會原封不動。
@@ -110,7 +110,7 @@ cdm
 
 `cdm` 掃描或清理期間按下的鍵會被忽略：不會顯示出來，並在工作結束時被丟棄，所以誤按的 Enter 既不會打開某一列的詳細內容，也不會回答任何提問。
 
-項目依佔用大小由大到小排列。可安全重新產生的快取會預先勾選；Maven 儲存庫、Playwright 瀏覽器、當機記錄、已安裝的 SDK 元件、舊的 Claude Code 對話紀錄、專案資料夾與殘留的應用程式資料一開始都不勾選——按 `s` 會重設回這組預設選擇。
+項目依佔用大小由大到小排列。可安全重新產生的快取會預先勾選；Maven 儲存庫、Playwright 瀏覽器、當機記錄、已安裝的 SDK 元件、舊的 Claude Code 對話紀錄、已封存的 Claude 工作階段、專案資料夾與殘留的應用程式資料一開始都不勾選——按 `s` 會重設回這組預設選擇。
 
 ## 可編輯的規則
 
@@ -129,7 +129,7 @@ cdm
 
 分類也可以帶 `procs`——執行時會改寫這些快取的應用程式的程序名稱（`"procs": ["Google Chrome", "Code"]`）。`cdm` 會在請你確認之前列出其中正在執行的應用程式，因為在應用程式執行時清除它的快取，空間馬上又會被佔回去。名稱必須與 `pgrep -x` 完全相符。
 
-少數分類設有 `kind`，由腳本算出要列出的內容：`android-images`（沒有任何 AVD 啟動的系統映像檔）、`android-idle-images`（只有閒置達 `idleDays` 的 AVD 會啟動的映像檔）、`older-versions`（每個 glob 是一組版本，列出最新版以外的全部）、`rust-toolchains`（預設與 stable 以外的工具鏈）以及 `claude-transcripts`（`idleDays` 內沒動過的工作階段，一律移到垃圾桶）。它們從 `images` 或 `candidates` 讀取 glob，從不讀 `paths`，因此不認得該 kind 的舊版 `cdm` 什麼也不會列出。
+少數分類設有 `kind`，由腳本算出要列出的內容：`android-images`（沒有任何 AVD 啟動的系統映像檔）、`android-idle-images`（只有閒置達 `idleDays` 的 AVD 會啟動的映像檔）、`older-versions`（每個 glob 是一組版本，列出最新版以外的全部）、`rust-toolchains`（預設與 stable 以外的工具鏈）、`claude-transcripts`（`idleDays` 內沒動過的工作階段，一律移到垃圾桶）以及 `claude-archived`（在 Claude 桌面版裡封存的工作階段，一律移到垃圾桶）。它們從 `images` 或 `candidates` 讀取 glob，從不讀 `paths`，因此不認得該 kind 的舊版 `cdm` 什麼也不會列出。
 
 ## 選項
 

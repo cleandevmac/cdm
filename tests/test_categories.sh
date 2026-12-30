@@ -313,4 +313,20 @@ assert_eq "1|0|0|1|1" \
 assert_eq "$(want_row AA 100 rm 1 1)" "$(row 0)" \
     "toggle_all/select_safe touch CAT_SEL and nothing else"
 
+# ---- clean_order -----------------------------------------------------------
+#
+# The menu's order, except that the row emptying the Trash goes first: after a row
+# that moves things there, it would erase them (docs/DESIGN.md#trash-first).
+
+reset_cats
+mkcat AA 100 trash      0 1
+mkcat BB 50  rm         1 0
+mkcat CC 20  emptytrash 0 1
+mkcat DD 10  rm         1 1
+assert_eq "2|0|3|" "$(clean_order | tr '\n' '|')" "the Trash first, then the ticked rows as in the menu"
+CAT_SEL[2]=0
+assert_eq "0|3|" "$(clean_order | tr '\n' '|')" "an unticked Trash is left alone"
+toggle_all 0
+assert_eq "" "$(clean_order)" "nothing ticked: nothing to clean"
+
 test_summary

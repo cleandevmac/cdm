@@ -27,12 +27,15 @@
 # It also refuses unless asked for this account's processes only (-U <uid>): with
 # several accounts logged in, another account's Chrome does not rewrite this
 # account's caches, and must not trigger "quit Chrome first".
-FAKE_RUNNING=""
+# FAKE_HOST is the app whose own terminal cdm was started from (VS Code, Claude
+# desktop): an ancestor of cdm, which the real pgrep reports only with -a.
+FAKE_RUNNING=""; FAKE_HOST=""
 pgrep() {
     local n prev="" own=0
     case "$1" in *x*) : ;; *) return 1 ;; esac
     for n; do [ "$prev" = "-U" ] && [ "$n" = "$UID" ] && own=1; prev="$n"; done
     [ "$own" -eq 1 ] || return 1
+    case "$1" in *a*) [ -n "$FAKE_HOST" ] && [ "$n" = "$FAKE_HOST" ] && return 0 ;; esac
     case "$FAKE_RUNNING" in *"|$n|"*) return 0 ;; *) return 1 ;; esac
 }
 
@@ -69,6 +72,12 @@ assert_eq "" "$(running_selected_apps)" "selected but not running is silent"
 reset_cats
 cat_add "Go module cache" 1 ""
 assert_eq "" "$(running_selected_apps)" "category with no procs is silent"
+
+FAKE_HOST="Claude"
+reset_cats
+cat_add "Archived Claude sessions" 1 "Claude"
+assert_eq "Claude" "$(running_selected_apps)" "the app cdm was started from counts as running"
+FAKE_HOST=""
 
 # A rule naming an app nobody has installed must stay silent rather than warn.
 # This is why a wrong "procs" entry is cheap: it costs a missing warning, never
