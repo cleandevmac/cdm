@@ -75,7 +75,7 @@ _cdm_test_cleanup() {
 #     dies at source time. Arming afterwards leaves a window in which the
 #     sandbox leaks, which is not hypothetical: it stranded a pile of
 #     cdm-test-home.* dirs in $TMPDIR before this was moved up.
-#   * again after, because cdm installs its own `trap cleanup_on_exit EXIT` at
+#   * again after, because cdm installs its own EXIT trap at
 #     source time, silently replacing this one.
 trap _cdm_test_cleanup EXIT
 

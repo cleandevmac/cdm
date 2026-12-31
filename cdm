@@ -256,12 +256,23 @@ unmute_keys() {
     return 0
 }
 drain_keys() { mute_keys; unmute_keys; }
+# timed_keys <n> — up to <n> keys typed within a second; fails when none came. Only as
+# key=$(timed_keys 1), never in cdm's own shell: there a timed read can leave a mark that
+# makes a later Ctrl-C end a clean before its receipt. see docs/DESIGN.md#timed-keys
+timed_keys() {
+    local k="" s
+    trap 'exit 130' INT TERM HUP    # killed outright, read would leave the terminal without echo
+    IFS= read -r -s -n "$1" -t 1 k <&3 2>/dev/null; s=$?
+    printf '%s' "$k"
+    return "$s"
+}
 cleanup_on_exit() {
     leave_tui
     unmute_keys
     [ -n "${SCAN_DIR:-}" ] && rm -rf "$SCAN_DIR" 2>/dev/null
 }
-trap cleanup_on_exit EXIT
+# Not cut short by a second Ctrl-C: it would leave the terminal muted, and SCAN_DIR behind.
+trap 'trap "" INT TERM HUP; cleanup_on_exit' EXIT
 trap 'exit 130' INT TERM
 # HUP matters as much as INT here: closing the terminal window mid-scan is a
 # normal way to abandon a run, and untrapped it kills the shell outright — the
@@ -1101,11 +1112,13 @@ EOF
 # ---------------------------------------------------------------------------
 ARCH_GLOBS=""   # the rule's record folders, for the second look at clean time
 
-# archived_sessions <globs> — the archived sessions nothing else needs, read from
-# the records in the folders <globs> match: "S<US>day<US>title<US>folder" for each,
-# then "P<US>path" for every transcript and session folder it has and, last, for
-# the record itself, so that no transcript is ever left without one.
-# see docs/DESIGN.md#claude-archived
+# archived_sessions <globs> [plan since] — the archived sessions nothing else needs,
+# read from the records in the folders <globs> match: "S<US>day<US>title<US>folder"
+# for each, then "P<US>path" for every transcript and session folder it has and, last,
+# for the record itself, so that no transcript is ever left without one. An "E" ends
+# each unit: the sessions that share a transcript, or one alone. With <plan>, a file
+# of the paths a clean is about to move, and <since>, a file as old as the scan that
+# found them, a session that has changed since stays. see docs/DESIGN.md#claude-archived
 archived_sessions() {
     local pat d
     local dirs=()
@@ -1121,17 +1134,32 @@ EOF
 $1
 EOF
     [ "${#dirs[@]}" -gt 0 ] || return 0
-    osascript -l JavaScript - "$CLAUDE_DIR" "${dirs[@]}" 2>/dev/null <<'JXA'
+    osascript -l JavaScript - "$CLAUDE_DIR" "$HOME" "${2:-}" "${3:-}" "${dirs[@]}" 2>/dev/null <<'JXA'
 function run(argv) {
   ObjC.import('Foundation');
-  var fm = $.NSFileManager.defaultManager, claude = argv[0];
+  var fm = $.NSFileManager.defaultManager, claude = argv[0], home = argv[1], plan = null;
   var ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-  var archived = [], held = {}, files = {}, taken = {}, out = [];
+  var archived = [], held = {}, files = {}, seen = {}, closed = {}, vols = {}, unit = {}, taken = {}, out = [];
   // Names only: one with a control character in it could not be one line of output.
+  // Null for what cannot be listed.
   function list(d) {
-    return (ObjC.deepUnwrap(fm.contentsOfDirectoryAtPathError($(d), null)) || [])
-      .filter(function (n) { return !/[\x00-\x1f]/.test(n); });
+    var names = fm.contentsOfDirectoryAtPathError($(d), null);
+    return names.isNil() ? null : ObjC.deepUnwrap(names).filter(function (n) { return !/[\x00-\x1f]/.test(n); });
   }
+  function changed(f) {
+    var a = fm.attributesOfItemAtPathError($(f), null);
+    return a.isNil() ? null : ObjC.unwrap(a.fileModificationDate);
+  }
+  // The volume a folder is on.
+  function vol(d) {
+    if (!(d in vols)) {
+      var a = fm.attributesOfFileSystemForPathError($(d), null);
+      vols[d] = a.isNil() ? 0 : ObjC.unwrap(a.objectForKey('NSFileSystemNumber'));
+    }
+    return vols[d];
+  }
+  // The id a transcript or a session folder is named by.
+  function idOf(f) { return f.replace(/^.*\//, '').replace(/\.jsonl$/, ''); }
   function read(f) {
     var ns = $.NSString.stringWithContentsOfFileEncodingError($(f), $.NSUTF8StringEncoding, null);
     return (!ns || (ns.isNil && ns.isNil())) ? '' : ns.js;
@@ -1168,8 +1196,11 @@ function run(argv) {
     });
     return own.some(full);
   }
-  argv.slice(1).forEach(function (d) {
-    list(d).forEach(function (name) {
+  argv.slice(4).forEach(function (d) {
+    var real = $(d).stringByResolvingSymlinksInPath.js;
+    if (seen[real]) return;   // one folder by two names
+    seen[real] = true;
+    (list(d) || []).forEach(function (name) {
       if (!/^local_.*\.json$/.test(name)) return;
       var text = read(d + '/' + name), r = null;
       try { r = JSON.parse(text); } catch (e) {}
@@ -1177,21 +1208,45 @@ function run(argv) {
       else hold(text);
     });
   });
-  list(claude + '/sessions').forEach(function (name) {
+  (list(claude + '/sessions') || []).forEach(function (name) {
     if (/\.json$/.test(name)) hold(read(claude + '/sessions/' + name));
   });
-  list(claude + '/projects').forEach(function (p) {
-    list(claude + '/projects/' + p).forEach(function (name) {
-      var id = name.replace(/\.jsonl$/, '');
+  // One folder of transcripts for each folder a session ran in, named after its path.
+  // One that cannot be listed, like a link to a disk that is not there now, is closed.
+  var projects = list(claude + '/projects');
+  (projects || []).forEach(function (p) {
+    var names = list(claude + '/projects/' + p);
+    if (!names) closed[p] = true;
+    else names.forEach(function (name) {
+      var id = idOf(name);
       if (ID.test(id)) (files[id] = files[id] || []).push(claude + '/projects/' + p + '/' + name);
     });
   });
+  // Since the scan: a transcript that is gone, was written to, or is new.
+  if (argv[2]) {
+    var since = changed(argv[3]);
+    plan = {};
+    read(argv[2]).split('\n').forEach(function (f) {
+      plan[f] = true;
+      if (!fm.fileExistsAtPath($(f)) || changed(f) > since) held[idOf(f)] = true;
+    });
+    for (var i in files) if (!files[i].every(function (f) { return plan[f]; })) held[i] = true;
+  }
   archived.forEach(function (a) {
     var r = a.r;
     a.ids = [].concat(r.cliSessionId, r.unarchivedCliSessionId, r.priorCliSessionIds, r.overflowCliSessionIds)
       .filter(function (id) { return ID.test(id); });
-    // Pinned, from another machine, or with files of its own.
-    a.stays = r.isStarred === true || !!r.sshConfig || ownsFiles(r);
+    a.files = [];
+    a.ids.forEach(function (id) { a.files = a.files.concat(files[id] || []); });
+    // A save cut short: the app makes it a record again once the record is gone.
+    if (fm.fileExistsAtPath($(a.path + '.tmp'))) a.files.push(a.path + '.tmp');
+    a.files.push(a.path);
+    // Pinned, from another machine, with files of its own, with transcripts that may be
+    // out of sight, on another volume than the Trash, or archived since the scan.
+    a.stays = r.isStarred === true || !!r.sshConfig || ownsFiles(r) ||
+      !projects || paths(r, []).some(function (p) { return closed[p.replace(/[^A-Za-z0-9]/g, '-')]; }) ||
+      a.files.some(function (f) { return vol(f.replace(/\/[^\/]*$/, '')) !== (vol(home + '/.Trash') || vol(home)); }) ||
+      (plan && !plan[a.path]);
   });
   // One that stays keeps its transcripts, also from an archived one that shares them.
   var go = archived, n;
@@ -1203,17 +1258,28 @@ function run(argv) {
       return false;
     });
   } while (go.length < n);
+  // Sessions that share a transcript are one unit, found by any of their files.
   go.forEach(function (a) {
-    var r = a.r;
-    out.push(['S', day(r.lastActivityAt || r.createdAt), plain(r.title) || '(untitled)', plain(r.cwd)].join('\x1f'));
-    a.ids.forEach(function (id) {
-      (files[id] || []).forEach(function (f) {
+    var u = [];
+    a.files.forEach(function (f) {
+      if (unit[f] && unit[f] !== u) unit[f].forEach(function (b) {
+        u.push(b);
+        b.files.forEach(function (g) { unit[g] = u; });
+      });
+      unit[f] = u;
+    });
+    u.push(a);
+  });
+  go.forEach(function (a) {
+    if (taken[a.path]) return;
+    unit[a.path].forEach(function (b) {
+      var r = b.r;
+      out.push(['S', day(r.lastActivityAt || r.createdAt), plain(r.title) || '(untitled)', plain(r.cwd)].join('\x1f'));
+      b.files.forEach(function (f) {
         if (!taken[f]) { taken[f] = true; out.push('P\x1f' + f); }
       });
     });
-    // A save cut short: the app makes it a record again once the record is gone.
-    if (fm.fileExistsAtPath($(a.path + '.tmp'))) out.push('P\x1f' + a.path + '.tmp');
-    out.push('P\x1f' + a.path);
+    out.push('E');
   });
   return out.join('\n');
 }
@@ -1225,6 +1291,7 @@ JXA
 register_archived() {
     local icon="$1" name="$2" desc="$3" globs="$4" procs="${5:-}" n unit=sessions
     ARCH_GLOBS="$globs"
+    : > "$SCAN_DIR/archived_since"
     archived_sessions "$globs" > "$SCAN_DIR/archived"
     n=$(grep -c '^S' "$SCAN_DIR/archived")
     [ "$n" -gt 0 ] || return 0
@@ -1249,49 +1316,94 @@ session_rows() {
             }' | LC_ALL=C sort -rn
 }
 
-# trash_into <folder> <path> — move a path is_safe_target accepts into <folder>,
-# at the place it had below $HOME.
+# trash_into <folder> <path> — move a path is_safe_target accepts into <folder>, to
+# its real place below the home folder, where the way back puts it. Leaves the new
+# path in _TI. A mv that Ctrl-C killed may have moved it: where the file is decides.
+# see docs/DESIGN.md#claude-archived
 trash_into() {
-    local to="$1${2#"$HOME"}"; to="${to%/*}"
+    local to
     is_safe_target "$2" || return 1
-    [ -d "$to" ] || mkdir -p "$to" 2>/dev/null || return 1
-    mv "$2" "$to/" 2>/dev/null && [ ! -e "$2" ]
+    to=$(cd -P "${2%/*}" 2>/dev/null && pwd -P) || return 1
+    case "$to/" in "$HOME_P"/*) to="$1${to#"$HOME_P"}" ;; *) return 1 ;; esac
+    [ -d "$to" ] || (umask 077; mkdir -p "$to") 2>/dev/null || return 1
+    _TI="$to/${2##*/}"
+    [ ! -e "$_TI" ] && { mv "$2" "$_TI" 2>/dev/null || [ -e "$_TI" ]; } && return 0
+    drop_empty "$to"
+    return 1
+}
+
+# drop_empty <folder> — remove a folder trash_into made, and the ones it is in up to
+# the Trash, as far as they are empty.
+drop_empty() {
+    local d="$1"
+    while [ "$d" != "$HOME/.Trash" ] && rmdir "$d" 2>/dev/null; do d="${d%/*}"; done
+}
+
+# put_back <moved> — undo trash_into, for "_TI<US>path" lines. Never over a file that
+# is there again. Counts down $there, the files run_session_trash has in the Trash.
+# Ctrl-C is not heard meanwhile: a second one would kill a mv and leave its file there.
+put_back() {
+    local from p us=$'\x1f'
+    trap '' INT TERM HUP
+    while IFS=$us read -r from p; do
+        [ -n "$p" ] || continue
+        if [ ! -e "$p" ] && mv "$from" "$p" 2>/dev/null; then
+            there=$((there - 1)); drop_empty "${from%/*}"
+        else
+            echo "${RED}  could not put back:${NC} ${p/#$HOME/~}"
+        fi
+    done <<EOF
+$1
+EOF
+    trap 'stop=1' INT TERM HUP
 }
 
 # run_session_trash <paths> — move the row's sessions into one new folder in the
-# Trash that keeps their paths, so a single ditto puts them back. Looks again first:
-# a session unarchived or resumed while the menu was open stays. A record goes after
-# its transcripts, and stays when one of them would not move.
+# Trash that keeps their paths, so one command puts them back. Looks again first:
+# one unarchived, resumed or gone on with while the menu was open stays. The others
+# go whole, those that share a transcript together, or not at all: Ctrl-C, or closing
+# the window, ends the run after the ones at hand. Only for run_cleanup's subshell.
 # see docs/DESIGN.md#claude-archived
 run_session_trash() {
-    local now="$SCAN_DIR/archived_now" name p rec all gone=0 failed=0 stuck=0
+    local plan="$SCAN_DIR/archived_plan" now="$SCAN_DIR/archived_now" us=$'\x1f'
+    local name typ p all rest n=0 gone=0 kept=0 there=0 stuck=0 stop=0 moved=""
+    local back="&& pax -rwk -pe . ~"   # -k: never over a file that is there again
     name="Archived Claude sessions $(date +%Y%m%d-%H%M%S)"
-    archived_sessions "$ARCH_GLOBS" > "$now"
-    while IFS= read -r p; do
-        [ -n "$p" ] && [ -e "$p" ] || continue
-        case "$p" in */local_*.json) rec=1 ;; *) rec=0 ;; esac
-        if [ "$rec" -eq 1 ] && [ "$stuck" -eq 1 ]; then
-            failed=$((failed + 1))
-        elif trash_into "$HOME/.Trash/$name" "$p"; then
-            gone=$((gone + rec))
-        else
-            echo "${RED}  failed to trash:${NC} ${p/#$HOME/~}"
-            failed=$((failed + rec)); stuck=1
-        fi
-        [ "$rec" -eq 1 ] && stuck=0
-    done <<EOF
-$(printf '%s\n' "$1" | LC_ALL=C awk -v f="$now" '
-    BEGIN { while ((getline l < f) > 0) if (substr(l, 1, 2) == "P\037") ok[substr(l, 3)] = 1 }
-    $0 in ok')
-EOF
-    all=$(printf '%s\n' "$1" | grep -c '/local_[^/]*\.json$')
-    if [ "$gone" -gt 0 ]; then
-        echo "${GREEN}  trashed:${NC} ${gone} of ${all} sessions, in ~/.Trash/${name}"
-        echo "${DIM}  to undo, with Claude quit: ditto ~/.Trash/\"${name}\" ~${NC}"
+    trap 'stop=1' INT TERM HUP
+    printf '%s\n' "$1" > "$plan"
+    all=$(grep -c '/local_[^/]*\.json$' "$plan")
+    archived_sessions "$ARCH_GLOBS" "$plan" "$SCAN_DIR/archived_since" > "$now"
+    # Cut short, by Ctrl-C or a full disk, that list would take half a session.
+    [ "$stop" -eq 0 ] && [ "$(tail -n 1 "$now")" = E ] || : > "$now"
+    while IFS=$us read -r typ p; do
+        case "$typ" in
+            S) n=$((n + 1)) ;;
+            P)
+                [ "$stuck" -eq 0 ] && [ -e "$p" ] || continue
+                if trash_into "$HOME/.Trash/$name" "$p"; then
+                    there=$((there + 1)); moved="$_TI$us$p$NL$moved"
+                else
+                    [ "$stop" -eq 1 ] || echo "${RED}  failed to trash:${NC} ${p/#$HOME/~}"
+                    stuck=1; put_back "$moved"
+                fi ;;
+            E)
+                if [ "$stuck" -eq 0 ]; then gone=$((gone + n))
+                elif [ "$stop" -eq 0 ]; then kept=$((kept + n)); fi
+                n=0; stuck=0; moved=""
+                [ "$stop" -eq 0 ] || break ;;
+        esac
+    done < "$now"
+    rest=$((all - gone - kept))
+    [ "$gone" -gt 0 ] && echo "${GREEN}  trashed:${NC} ${gone} of ${all} sessions, in ~/.Trash/${name}"
+    [ "$kept" -gt 0 ] && echo "${YELLOW}  kept:${NC} ${kept} with a file that would not move"
+    [ "$rest" -gt 0 ] && [ "$stop" -eq 0 ] && echo "${YELLOW}  left alone:${NC} ${rest} that changed since the scan"
+    [ "$rest" -gt 0 ] && [ "$stop" -eq 1 ] && echo "${YELLOW}  stopped:${NC} ${rest} still in place"
+    if [ "$there" -gt 0 ]; then
+        echo "${DIM}  to undo${CDM_ACCOUNT:+, as $CDM_ACCOUNT}, with Claude quit: cd ~/.Trash/\"${name}\" ${back}${NC}"
+        echo "${DIM}  if that says \"Operation not permitted\", drag that folder from the Trash to your home folder in Finder, then: cd ~/\"${name}\" ${back}${NC}"
     fi
-    [ "$failed" -gt 0 ] && echo "${YELLOW}  kept:${NC} ${failed} with a file that would not move"
-    [ $((all - gone - failed)) -gt 0 ] &&
-        echo "${YELLOW}  left alone:${NC} $((all - gone - failed)) that changed since the scan"
+    [ "$stop" -eq 0 ] || exit 130
+    trap - INT TERM HUP
     return 0
 }
 
@@ -3401,7 +3513,7 @@ EOF
         echo "=================================================="
         echo "Finished: $(date)"
         echo "=================================================="
-    } 2>&1 | tee -a "$LOG_FILE"
+    } 2>&1 | (trap '' INT TERM HUP; exec tee -a "$LOG_FILE")   # the last lines too, on Ctrl-C
 
     echo
     echo "${GREEN}${BOLD}Done.${NC} Freed roughly ${BOLD}${GREEN}$(human_kb "$(selected_kb)")${NC}."
@@ -3626,7 +3738,7 @@ account_ask() {
             s|S|n|N) return 1 ;;
             q|Q) return 2 ;;
             # Esc alone stops; an arrow key's sequence is a stray key: ask again.
-            "$ESC") next=""; read -r -s -n 2 -t 1 next <&3 2>/dev/null
+            "$ESC") next=$(timed_keys 2)
                     [ -z "$next" ] && return 2 ;;
         esac
     done
@@ -3824,7 +3936,7 @@ dirty=1
 while true; do
     [ "$dirty" = 1 ] && { render_menu; dirty=0; }
     SECONDS=0
-    if ! IFS= read -r -s -n 1 -t 1 key <&3 2>/dev/null; then
+    if ! key=$(timed_keys 1); then
         # No key: a resize, an idle 1s timeout, or EOF. Redraw on a resize.
         if [ "$NEED_REDRAW" = 1 ]; then NEED_REDRAW=0; dirty=1; continue; fi
         # bash 3.2 returns 1 for BOTH a timeout and EOF; tell them apart by the
@@ -3837,7 +3949,7 @@ while true; do
     dirty=1
     action=""
     if [ "$key" = $'\e' ]; then
-        next=""; read -r -s -n 2 -t 1 next <&3 2>/dev/null
+        next=$(timed_keys 2)
         case "$next" in '[A'|'OA') action="UP" ;; '[B'|'OB') action="DOWN" ;; '') action="QUIT" ;; esac
     elif [ "$key" = " " ]; then action="TOGGLE"
     # Enter reaches `read -n 1` as the empty line delimiter, never as a literal

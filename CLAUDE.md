@@ -248,6 +248,10 @@ the rest of the program and break the pipe. The script opens `/dev/tty` on fd 3,
 only when it's a terminal, and otherwise uses `/dev/null` so reads hit EOF (treated as "no answer")
 instead of consuming the script as keystrokes. Every interactive read uses `<&3`.
 
+A read with a timeout goes through `timed_keys`, always as `key=$(timed_keys 1)`. In cdm's own shell,
+bash 3.2's `read -t` can leave a mark that makes Ctrl-C end a later clean before its receipt. See
+`docs/DESIGN.md#timed-keys`.
+
 Keys typed while cdm is busy (rule fetch, scan, deletions, rescan) are muted and then thrown away:
 `mute_keys` turns off echo and line mode, `unmute_keys` drains the queue and restores the terminal,
 and `cleanup_on_exit` restores it on every exit. A new prompt that follows slow work must only take

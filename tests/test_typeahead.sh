@@ -38,7 +38,7 @@ T_HARNESS="$T_DIR/harness.sh"
 
 cat > "$T_HARNESS" <<'HARNESS'
 # Runs inside the pty. $1 = cdm, $2 = sandbox HOME, $3 = sync/results dir.
-CDM_BIN="$1"; export HOME="$2"; S="$3"
+CDM_BIN="$1"; export HOME="$2"; export S="$3"
 set --
 CDM_LIB=1 . "$CDM_BIN"
 R="$S/results"
@@ -71,6 +71,16 @@ mute_keys
 cleanup_on_exit >/dev/null 2>&1
 [ "$(st)" = "$before" ] && echo "exit_restored=yes" >> "$R" || echo "exit_restored=no" >> "$R"
 echo "exit_saved=[$KEYS_SAVED]" >> "$R"
+
+# Ctrl-C again while cdm is on its way out after the first one: another cdm, muted,
+# gets the second signal from the very stty that gives the terminal back.
+/bin/bash -c 'CDM_BIN="$1"; set --; CDM_LIB=1 . "$CDM_BIN"
+    mute_keys; [ -n "$KEYS_SAVED" ] && echo "twice_premise=muted $SCAN_DIR" >> "$S/results"
+    stty() { kill -TERM $$; command stty "$@"; }
+    kill -TERM $$; sleep 5' cdm "$CDM_BIN"
+echo "twice_status=$?" >> "$R"
+if [ "$(st)" = "$before" ]; then echo "twice_restored=yes" >> "$R"
+else echo "twice_restored=no" >> "$R"; stty icanon echo <&3 2>/dev/null; fi
 
 # A mute that did not take saves nothing, so unmute_keys has nothing to drain: its
 # cat must never meet a terminal still in line mode.
@@ -153,6 +163,12 @@ assert_eq NONE "$(res drained)" 'drain_keys drops a key queued before the prompt
 # ---- exit: cleanup_on_exit gives the terminal back --------------------------
 assert_eq yes "$(res exit_restored)" 'cleanup_on_exit restores the terminal after mute_keys'
 assert_eq '[]' "$(res exit_saved)" 'cleanup_on_exit forgets the saved state'
+
+# ---- a second Ctrl-C during that exit --------------------------------------------
+t_scan=$(res twice_premise); t_scan=${t_scan#muted }
+assert_ok 'premise: a cdm with the keys muted ran, in a folder of its own' test -n "$t_scan"
+assert_eq '130|yes' "$(res twice_status)|$(res twice_restored)" 'a second Ctrl-C does not keep the terminal from being restored'
+assert_fail '...or leave the scan folder behind' test -e "$t_scan"
 
 # ---- a mute that did not take: nothing saved, so nothing to drain ------------
 assert_eq '[]' "$(res failed_saved)" 'a mute that did not take saves nothing, so unmute_keys drains nothing'

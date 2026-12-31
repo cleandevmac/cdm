@@ -154,12 +154,31 @@ assert_eq "" \
     "no read is redirected from fd 0"
 
 # cdm's five interactive reads: wait_any_key, the "Proceed? (y/N)" prompt, the
-# post-clean prompt, the menu key poll, and its escape-sequence follow-up. This
-# count is what catches `<&3` being dropped from the ONE interactive read that
-# carries no -s flag (the y/N prompt in run_cleanup) — the guard above cannot
-# see it.
+# post-clean prompt, the prompt between accounts, and timed_keys, which reads for
+# the menu. This count is what catches `<&3` being dropped from the ONE
+# interactive read that carries no -s flag (the y/N prompt in run_cleanup) — the
+# guard above cannot see it.
 assert_ok "all five interactive reads still use <&3" \
     test "$(code_lines | grep -c 'read.*<&3')" -ge 5
+
+# ---- no read with a timeout in cdm's own shell (docs/DESIGN.md#timed-keys) ---
+#
+# What such a read can do there is in tests/test_timed_keys.sh. The menu loop is
+# top-level code no test reaches, so that it goes through timed_keys, and always
+# in a subshell, is checked here.
+
+assert_eq 1 \
+    "$(code_matching 'read[[:space:]].*[[:space:]]-[A-Za-z]*t[[:space:]]' | grep -c .)" \
+    "the one read with a timeout is timed_keys'"
+
+assert_eq "" \
+    "$(code_matching 'timed_keys' | grep -v ':timed_keys() {$' | grep -v '=\$(timed_keys [12])')" \
+    "timed_keys only ever runs in a \$( )"
+
+# ...and its callers are still there: the menu, and Esc in the menu and between
+# accounts.
+assert_ok "the menu and both Esc follow-ups read through timed_keys" \
+    test "$(code_matching '=\$\(timed_keys [12]\)' | grep -c .)" -ge 3
 
 # ---- release invariant -----------------------------------------------------
 #

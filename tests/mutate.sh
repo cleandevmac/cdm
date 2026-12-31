@@ -1081,23 +1081,164 @@ check_mutation 'details: smallest session first' test_claude_archived.sh \
 check_mutation 'details: a session sized by its record alone' test_claude_archived.sh \
     's@else if (\$1 == "P") s += kb\[\$2\]@else if ($1 == "P") s = kb[$2]@'
 
-check_mutation 'the clean takes what changed since the scan' test_claude_archived.sh \
-    '/^run_session_trash()/,/^}/ s@^    \$0 in ok@    1@'
+check_mutation 'the clean does not look again' test_claude_archived.sh \
+    's@^    archived_sessions "\$ARCH_GLOBS" "\$plan" "\$SCAN_DIR/archived_since" > "\$now"$@    cat "$SCAN_DIR/archived" > "$now"@'
+
+check_mutation 'a session goes without the file it gained' test_claude_archived.sh \
+    's@^    for (var i in files) if (!files\[i\]\.every(.*$@@'
+
+check_mutation 'a session goes without the file it lost' test_claude_archived.sh \
+    's@if (!fm\.fileExistsAtPath(\$(f)) || changed(f)@if (changed(f)@'
+
+check_mutation 'a session gone on with in the same transcript goes' test_claude_archived.sh \
+    's@ || changed(f) > since) held@) held@'
+
+check_mutation 'a session archived since the scan goes' test_claude_archived.sh \
+    's@^      (plan && !plan\[a\.path\]);$@      false;@'
+
+check_mutation "a later scan keeps the first one's time" test_claude_archived.sh \
+    's@^    : > "\$SCAN_DIR/archived_since"$@    [ -e "$SCAN_DIR/archived_since" ] || : > "$SCAN_DIR/archived_since"@'
+
+check_mutation 'a record found by two names counts twice' test_claude_archived.sh \
+    's@^    if (seen\[real\]) return;.*$@@'
+
+check_mutation 'a folder that cannot be listed hides nothing' test_claude_archived.sh \
+    's@if (!names) closed\[p\] = true;@if (!names) ;@'
+
+check_mutation 'it hides only sessions that are in it now' test_claude_archived.sh \
+    's@!projects || paths(r, \[\])\.some@!projects || [String(r.cwd)].some@'
+
+check_mutation 'no project folders at all: every session goes' test_claude_archived.sh \
+    's@^      !projects || paths(r@      paths(r@'
+
+check_mutation 'sessions on another volume than the Trash are offered' test_claude_archived.sh \
+    's@^      a\.files\.some(function (f) { return vol(.*$@@'
+
+check_mutation 'no Trash yet: nothing is offered' test_claude_archived.sh \
+    "s@ || vol(home)); })@); })@"
+
+check_mutation 'sessions that share a transcript go one by one' test_claude_archived.sh \
+    's@if (unit\[f\] && unit\[f\] !== u) unit\[f\]@if (false) unit[f]@'
+
+check_mutation 'one that joins a unit is still in its old one' test_claude_archived.sh \
+    's@^        b\.files\.forEach(function (g) { unit\[g\] = u; });$@@'
+
+check_mutation 'a shared transcript counts for the last that has it' test_claude_archived.sh \
+    's@^    var u = \[\];$@    var u = [a];@; s@^    u\.push(a);$@@'
 
 check_mutation 'a record goes though its transcript stayed' test_claude_archived.sh \
-    's@failed=\$((failed + rec)); stuck=1$@failed=$((failed + rec))@'
+    's@stuck=1; put_back "\$moved"@put_back "$moved"@'
 
-check_mutation "one stuck transcript keeps the next session's record" test_claude_archived.sh \
-    's@^        \[ "\$rec" -eq 1 \] && stuck=0$@        :@'
+check_mutation 'a stuck session leaves its first half in the Trash' test_claude_archived.sh \
+    's@stuck=1; put_back "\$moved"@stuck=1@'
+
+check_mutation 'the rest of a stuck session goes' test_claude_archived.sh \
+    's@^                \[ "\$stuck" -eq 0 \] && \[ -e "\$p" \] || continue$@                [ -e "$p" ] || continue@'
+
+check_mutation 'one file by two names gets its session stuck' test_claude_archived.sh \
+    's@^                \[ "\$stuck" -eq 0 \] && \[ -e "\$p" \] || continue$@                [ "$stuck" -eq 0 ] || continue@'
+
+check_mutation "one stuck session keeps the next one" test_claude_archived.sh \
+    's@^                n=0; stuck=0; moved=""$@                n=0; moved=""@'
+
+check_mutation 'a stuck session brings back the one before it' test_claude_archived.sh \
+    's@^                n=0; stuck=0; moved=""$@                n=0; stuck=0@'
+
+check_mutation 'sessions kept together are counted as one' test_claude_archived.sh \
+    's@then kept=\$((kept + n));@then kept=$((kept + 1));@'
+
+check_mutation 'an old transcript comes back over a new one' test_claude_archived.sh \
+    's@if \[ ! -e "\$p" \] && mv "\$from" "\$p"@if mv "$from" "$p"@'
+
+check_mutation 'a second Ctrl-C leaves half a session in the Trash' test_claude_archived.sh \
+    "/^put_back()/,/^}/ s@^    trap '' INT TERM HUP\$@    :@"
+
+check_mutation 'after a session came back, Ctrl-C is not heard' test_claude_archived.sh \
+    "/^put_back()/,/^}/ s@^    trap 'stop=1' INT TERM HUP\$@    :@"
+
+check_mutation 'a failed move leaves its folder in the Trash' test_claude_archived.sh \
+    '/^trash_into()/,/^}/ s@^    drop_empty "\$to"$@    :@'
+
+check_mutation 'what comes back leaves its folder in the Trash' test_claude_archived.sh \
+    's@there=\$((there - 1)); drop_empty "\${from%/\*}"@there=$((there - 1))@'
+
+check_mutation 'an empty Trash is removed itself' test_claude_archived.sh \
+    '/^drop_empty()/,/^}/ s@\[ "\$d" != "\$HOME/\.Trash" \] && @@'
+
+check_mutation 'only the innermost empty folder is removed' test_claude_archived.sh \
+    '/^drop_empty()/,/^}/ s@^    while \(.*\); do d=.*@    \1@'
+
+check_mutation 'a way back is printed for what came back' test_claude_archived.sh \
+    's@there=\$((there - 1)); drop_empty@drop_empty@'
+
+check_mutation 'no way back for what could not come back' test_claude_archived.sh \
+    's@^    if \[ "\$there" -gt 0 \]; then$@    if [ "$gone" -gt 0 ]; then@'
 
 check_mutation 'moving to the Trash skips the safety gate' test_claude_archived.sh \
     '/^trash_into()/,/^}/ s@^    is_safe_target "\$2" || return 1$@    :@'
 
 check_mutation 'the Trash folder loses the paths' test_claude_archived.sh \
-    's@local to="\$1\${2#"\$HOME"}"; to="\${to%/\*}"@local to="$1"@'
+    's@to="\$1\${to#"\$HOME_P"}" ;; \*) return 1 ;; esac@to="$1" ;; *) return 1 ;; esac@'
 
-check_mutation 'the way back opens ~/Library to other accounts' test_claude_archived.sh \
-    's@quit: ditto ~/\.Trash/\\"\${name}\\" ~@quit: cp -Rp ~/.Trash/\\"${name}\\"/ ~@'
+check_mutation 'files behind a symlink are filed by its name' test_claude_archived.sh \
+    '/^trash_into()/,/^}/ s@^    to=\$(cd -P .*@    to="$HOME_P${2#"$HOME"}"; to="${to%/*}"@'
+
+check_mutation 'a file with no place below the home folder goes' test_claude_archived.sh \
+    's@to="\$1\${to#"\$HOME_P"}" ;; \*) return 1 ;; esac@to="$1${to#"$HOME_P"}" ;; *) to="$1$to" ;; esac@'
+
+check_mutation 'a file in the Trash is overwritten' test_claude_archived.sh \
+    's@\[ ! -e "\$_TI" \] && { mv "\$2"@{ mv "$2"@'
+
+check_mutation 'what has moved has not, going by mv' test_claude_archived.sh \
+    's@{ mv "\$2" "\$_TI" 2>/dev/null || \[ -e "\$_TI" \]; }@mv "$2" "$_TI" 2>/dev/null@'
+
+check_mutation 'Ctrl-C ends the run in the middle of a session' test_claude_archived.sh \
+    "/^run_session_trash()/,/^}/ s@^    trap 'stop=1' INT TERM HUP\$@    :@"
+
+check_mutation 'a list cut short takes half a session' test_claude_archived.sh \
+    's@^    \[ "\$stop" -eq 0 \] && \[ "\$(tail -n 1 "\$now")" = E \] || : > "\$now"$@    [ "$stop" -eq 0 ] || : > "$now"@'
+
+check_mutation 'Ctrl-C during the second look still takes a session' test_claude_archived.sh \
+    's@^    \[ "\$stop" -eq 0 \] && \[ "\$(tail -n 1 "\$now")" = E \] || : > "\$now"$@    [ "$(tail -n 1 "$now")" = E ] || : > "$now"@'
+
+check_mutation 'Ctrl-C does not end the run' test_claude_archived.sh \
+    's@^                \[ "\$stop" -eq 0 \] || break ;;$@                ;;@'
+
+check_mutation 'after Ctrl-C the next rows are cleaned' test_claude_archived.sh \
+    's@^    \[ "\$stop" -eq 0 \] || exit 130$@    :@'
+
+check_mutation 'the next rows cannot be stopped' test_claude_archived.sh \
+    's@^    trap - INT TERM HUP$@    :@'
+
+check_mutation 'a closed window keeps the receipt from the log' test_claude_archived.sh \
+    "s@(trap '' INT TERM HUP; exec tee@(exec tee@"
+
+check_mutation 'a file is blamed for Ctrl-C' test_claude_archived.sh \
+    's@\[ "\$stop" -eq 1 \] || echo "\${RED}  failed to trash@echo "${RED}  failed to trash@'
+
+check_mutation 'the session Ctrl-C came in is said to be stuck' test_claude_archived.sh \
+    's@elif \[ "\$stop" -eq 0 \]; then kept=@else kept=@'
+
+check_mutation 'what Ctrl-C left is said to have changed' test_claude_archived.sh \
+    's@^    \[ "\$rest" -gt 0 \] && \[ "\$stop" -eq 0 \] && echo@    [ "$rest" -gt 0 ] \&\& echo@'
+
+check_mutation 'other accounts can look into the Trash folder' test_claude_archived.sh \
+    's@(umask 077; mkdir -p "\$to") 2>/dev/null@mkdir -p "$to" 2>/dev/null@'
+
+check_mutation 'the way back changes the modes of folders' test_claude_archived.sh \
+    's@"&& pax -rwk -pe \. ~"@"\&\& cp -Rp . ~"@'
+
+check_mutation 'the way back overwrites a newer file' test_claude_archived.sh \
+    's@pax -rwk -pe@pax -rw -pe@'
+
+check_mutation 'what comes back has new times' test_claude_archived.sh \
+    's@pax -rwk -pe@pax -rwk -pm@'
+
+check_mutation 'the second way back reads the Trash too' test_claude_archived.sh \
+    's@in Finder, then: cd ~/\\"@in Finder, then: cd ~/.Trash/\\"@'
+
+check_mutation 'under sudo, not said whose sessions they are' test_claude_archived.sh \
+    's@to undo\${CDM_ACCOUNT:+, as \$CDM_ACCOUNT}@to undo@'
 
 check_mutation 'the plan calls the sessions row a delete' test_claude_archived.sh \
     's@            trash|sessions) tag=@            trash) tag=@'
@@ -1422,8 +1563,26 @@ check_mutation 'unmute_keys does not restore the terminal' test_typeahead.sh \
 check_mutation 'cleanup_on_exit leaves the keys muted' test_typeahead.sh \
     '/^cleanup_on_exit() {/,/^}/s@^    unmute_keys$@    :@'
 
+check_mutation 'a second Ctrl-C cuts the exit short' test_typeahead.sh \
+    "s@^trap 'trap \"\" INT TERM HUP; cleanup_on_exit' EXIT\$@trap cleanup_on_exit EXIT@"
+
 check_mutation 'drain_keys drops nothing' test_typeahead.sh \
     's@^drain_keys() { mute_keys; unmute_keys; }@drain_keys() { :; }@'
+
+# ---- the menu's read that gives up after a second: timed_keys ---------------
+# see docs/DESIGN.md#timed-keys
+
+check_mutation "the menu's read runs in cdm's own shell" test_portability.sh \
+    's@^    if ! key=\$(timed_keys 1); then$@    if ! IFS= read -r -s -n 1 -t 1 key <\&3 2>/dev/null; then@'
+
+check_mutation "timed_keys runs in cdm's own shell" test_portability.sh \
+    's@^        next=\$(timed_keys 2)$@        timed_keys 2 > "$SCAN_DIR/next"; next=$(cat "$SCAN_DIR/next")@'
+
+check_mutation 'Ctrl-C in the menu leaves the terminal without echo' test_timed_keys.sh \
+    "/^timed_keys() {/,/^}/s@^    trap 'exit 130' INT TERM HUP .*\$@@"
+
+check_mutation 'no key within a second counts as Enter' test_timed_keys.sh \
+    '/^timed_keys() {/,/^}/s@^    return "\$s"$@    return 0@'
 
 # ---- options ----------------------------------------------------------------
 

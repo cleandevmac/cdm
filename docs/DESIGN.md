@@ -1040,9 +1040,22 @@ a record owns.
 - **The record goes with its transcripts, and after them.** The app lists a
   transcript that no record names as a session started in a terminal. Moving the
   record alone would bring an archived session back, without its title. So the
-  record moves last, and stays when one of its transcripts would not move. A save
-  cut short leaves a `local_<uuid>.json.tmp` beside it, which the app turns into
-  a record again at launch when the record is missing; that moves along too.
+  record moves last. A save cut short leaves a `local_<uuid>.json.tmp` beside it,
+  which the app turns into a record again at launch when the record is missing;
+  that moves along too.
+- **A session goes whole, or stays whole.** When one of its files will not move (a
+  folder that cannot be written to, a locked file, a path the gate refuses),
+  `put_back` returns the ones that went before it. Sessions that share a transcript
+  are one unit for this: with the second of two stuck, the first would otherwise
+  have taken their transcript along. Nothing comes back over a file that has taken
+  its place since. What cannot come back is named, and the way back is printed as
+  soon as anything at all stays in the Trash.
+- **Ctrl-C waits for the session at hand**, and so does closing the window. Then
+  the run ends, with its receipt: before, it could leave a session in two halves,
+  and never a word on how to get back what had gone. The terminal sends the signal
+  to every process of the run. So `tee` ignores it, or the log would miss the
+  receipt. A `mv` it killed is judged by where the file is. And while files come
+  back nothing hears it, or a second Ctrl-C would leave one in the Trash.
 - **Most have only the record left.** Claude Code ages transcripts out and the
   app keeps the record: 61 of those 1,701 still had a transcript. The row is
   about the list as much as the space.
@@ -1075,6 +1088,18 @@ What it leaves alone:
   says keep.
 - **A session that ran on another machine** (`sshConfig`): its transcript is
   there, not here.
+- **A session whose transcripts may be out of sight.** One that is not found has
+  aged out, as a rule, and the record goes alone. But with no `projects` folder to
+  list (`~/.claude` a link to a disk that is not there now, a `CLAUDE_CONFIG_DIR`
+  that says something else to Claude than to cdm), nothing is offered. A single
+  folder in it that cannot be listed keeps the sessions that ran in the folder it
+  is named after: Claude Code takes the path and writes a `-` for all but letters
+  and digits, and the record has the path. Of 254 records here with a transcript
+  left, 253 had it under that name.
+- **A session on another volume than the Trash.** `mv` copies and deletes there, and
+  can stop in between: with a locked file in the session's folder, or no room for the
+  copy, each place was left with a part. `statfs` tells the volumes apart; `stat`
+  gives the system's and the user's one number.
 - **Cowork sessions** (`local-agent-mode-sessions`). Their folders also hold what
   the session made, and there was none here to check a rule against.
 - **The copy on claude.ai** of a session used with Remote Control. The app's own
@@ -1084,14 +1109,44 @@ What it leaves alone:
 
 **One folder in the Trash.** `move_to_trash` would leave 1,701 files loose in the
 Trash, named by id, with nothing to say where they came from. `run_session_trash`
-makes one folder, `Archived Claude sessions <date>-<time>`, and keeps each path
-below `$HOME` inside it, so one command puts everything back. The run prints it:
-`ditto <folder> ~`. Not `cp -Rp`, which also sets the modes of folders that
-already exist. The ones cdm makes in the Trash have the default modes, and
-`~/Library` would come back readable by every other account.
+makes one folder, `Archived Claude sessions <date>-<time>`, and keeps each file's
+place below `$HOME` inside it, so one command puts everything back:
+`cd <folder> && pax -rwk -pe . ~`. With `-k` it never writes over a file, so running
+it late, or twice, does no harm to newer work; `-pe` keeps the modes and times of
+files; and folders that are there already keep theirs. Nothing else on macOS does all
+three. `ditto` overwrites, and stops at a symlink ("Not a directory"). `cp -Rpn`
+gives the home folder itself the mode of the folder in the Trash, and shows
+`~/Library` in Finder again. `rsync --ignore-existing` without `-K` replaces a
+`~/.claude` that is a symlink with a folder. What `pax` leaves out is the flags of a
+file: a locked one comes back unlocked.
 
-**A second look.** A session can be unarchived or resumed while the menu is open.
-The clean reads the records again and moves only what both reads offered.
+The place is the real one, not the path the file was found by. With `~/.claude` a
+symlink into a dotfiles folder, or a project folder a symlink to another, a file goes
+back to where it was, whatever has become of the link. A file with no place below
+`$HOME` (`CLAUDE_CONFIG_DIR` in the temp folder, which the gate accepts) stays, and
+its session with it.
+
+**Two ways back.** macOS lets an app read in the Trash only what that app put
+there, unless it has Full Disk Access. From another one, the command above gets
+"Operation not permitted" (measured on 27.2). That is where anyone ends up who ran
+cdm in Claude's own terminal and then quit Claude, as the line tells them to. So
+the run prints a second command, for the folder once Finder has moved it to the
+home folder, where every app can read it. The folders cdm makes are mode 700 for
+that: other accounts can often look into a home folder. Under sudo, the receipt shows
+in the terminal of an account whose `~` is another folder, so it says whose sessions
+they are.
+
+**A second look.** A session can be unarchived, resumed or gone on with while the
+menu is open. The clean reads the records again, this time with the paths it is
+about to move and the time of the scan. A transcript that is new since then, that was
+written to, or that is gone (a disk was ejected) keeps its session whole, along with
+any that share it. Leaving out only a new path was not enough: the record went, and
+the app listed the transcript the session had gained as a session of its own. A record
+that was only saved again keeps nothing: the app may do that as it quits. When the
+list this look makes is cut short, by a full disk or by Ctrl-C, nothing goes: the
+last session on it could be there without its record. What changes while the files
+are being moved is not seen. That takes seconds, and the plan has just said to quit
+the app.
 
 **Quit the app first.** It reads its list when it starts, so a clean while it runs
 does not show until the next launch. The rule names `Claude` in `procs`
@@ -1788,7 +1843,10 @@ it is shown.
 - **Always given back.** `cleanup_on_exit` calls `unmute_keys`, so a normal
   exit, Ctrl-C, TERM and HUP during a busy phase all restore echo and line
   mode, and the keys typed mid-scan are dropped rather than spilling into the
-  user's shell. Ctrl-C still works while muted: ISIG stays on.
+  user's shell. Ctrl-C still works while muted: ISIG stays on. The exit itself
+  hears no signal: a second Ctrl-C used to kill the `stty` that gives the terminal
+  back, or the `rm` of the scan folder. Four or five quick ones left the shell
+  without echo in 15 of 38 runs.
 - **The drain never meets line mode.** `cat` returns on its own only under
   MIN 0 TIME 0; in line mode it waits for a whole line, and the run hangs
   before the menu. That happened under sudo twice over (see #sudo-accounts).
@@ -1816,6 +1874,38 @@ background and brings it forward on SIGTTOU, as sudo does; that monitor is not
 part of the suite, which fakes the failing `stty` with a shell function
 instead.
 
+<a id="timed-keys"></a>
+## The menu's timed read runs in a subshell
+
+timed_keys — up to n keys typed within a second. The menu polls with it (see
+#resize-redraw), and Esc is told from an arrow key by what follows within that
+second. It is the only `read -t` in cdm, and it only ever runs in a `$( )`.
+
+- **What a timed read can leave behind.** bash 3.2 keeps a counter,
+  `interrupt_immediately`, that says whether a signal may be acted on at once.
+  `read` adds one while it waits for a key and takes it off afterwards, also when
+  its time runs out. But the time starts before `read` puts the terminal in its
+  own mode, and that waits until the terminal has taken all the output. When it
+  takes none for a whole second (a frozen window, a stalled connection), the time
+  runs out before the one was added, and the counter ends up at -1. Not zero is
+  all bash asks, so from then on, in that shell and in every subshell it starts,
+  a signal no longer waits for the running command.
+- **What that did.** Ctrl-C during a clean normally reaches the part that moves
+  or deletes and cdm itself, and cdm waits for that part. With the mark, cdm
+  exited at once, and the part that was moving archived sessions ended with its
+  `mv`: two sessions in the Trash, no receipt, no undo command. Three of eight
+  runs did that under a test driver that does not read the terminal while it
+  sleeps; every run did with the terminal paused at the menu.
+- **The subshell.** It takes the mark with it when it ends. That is one fork a
+  second while the menu waits, and one per key.
+- **It exits by itself on a signal.** A subshell starts without cdm's traps. Left
+  at that, Ctrl-C at the menu killed it outright, and `read` never gave the
+  terminal its echo and line mode back.
+
+`tests/test_timed_keys.sh` shows both in a real pty; `tests/test_portability.sh`
+checks that nothing else in cdm reads with a timeout, since the menu loop is
+top-level code no test reaches.
+
 <a id="donate-link"></a>
 ## The donate link is opened, not fetched
 
@@ -1838,5 +1928,5 @@ like the tool ignoring it.
 Redraw on terminal resize. A SIGWINCH sets NEED_REDRAW; the read polls
 with a 1s timeout because bash 3.2's read does NOT return early when a signal
 fires (it restarts) — so we can't rely on the trap interrupting the read and
-instead wake at least once a second to act on the flag. To avoid flicker the
+instead wake at least once a second to act on the flag (see #timed-keys). To avoid flicker the
 menu is re-rendered only when something changed ($dirty): a keypress or resize.
