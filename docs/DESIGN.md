@@ -1186,8 +1186,8 @@ already cover, not one of your projects). Everything offered is git-ignored,
 without exception (see #ignored-proof). Within a project every item keeps its
 own method: known regenerable build/dependency dirs are deleted (they rebuild),
 while any other git-ignored entry (local config, logs) is moved to the
-Trash so it can be recovered. One shape is never offered at all — `.env*` files
-(see #env-file-exception).
+Trash so it can be recovered. Two are never offered at all — `.env*` files
+and `.claude/settings.local.json` (see #env-file-exception).
 
 The helpers in this part of the script (classify_method / project_key /
 shorten_left / flush_project_category) are only ever called from scan_projects and
@@ -1196,7 +1196,7 @@ flush_pattern_category use.
 ---------------------------------------------------------------------------
 
 <a id="env-file-exception"></a>
-## The .env* exception
+## The .env* and .claude/settings.local.json exception
 
 The git-ignored pass (`git ls-files --others --ignored`) surfaces exactly the
 files a project deliberately keeps out of version control — and that set almost
@@ -1208,26 +1208,40 @@ build dir there is nothing to regenerate them from. The gitignore method is
 is a weak promise for the one file whose loss can break a working tree or leak
 nothing-left-to-recover — so `cdm` doesn't offer `.env*` for deletion at all.
 
-The guard is a single `case "$bn" in .env*) continue ;; esac` in scan_projects'
-git-ignored branch, keyed on the basename. Placement and shape both matter:
+`.claude/settings.local.json` is the same kind of file: the permissions and
+settings Claude Code keeps for one person in one repo. It is git-ignored in
+nearly every repo Claude Code was used in, often by a `**/.claude/settings.local.json`
+line in the user's global ignore file, and its few KB are never worth cleaning.
 
-  * It lives only in the git-ignored branch. The name-matched branch draws its
-    names from the rules (`node_modules`, `dist`, `target`, ...), none of which
-    start with `.env`, so a guard there would be dead code — an equivalent
-    mutant tests/mutate.sh would rightly refuse.
+The guard is one awk filter in scan_projects, between git's listing
+(`proj_listed`) and everything that reads it (`proj_ignored`). It drops each such
+file **and every folder above it**. The folders are the part that is easy to miss:
+
+  * `git ls-files --directory` lists a folder whose whole content is ignored
+    *beside* what is in it: `.claude/` and `.claude/settings.local.json`, or
+    `pkg/`, `pkg/.env` and `pkg/debug.log`. A check on the file's name alone
+    skips the file and still offers the folder that holds it. Until this filter,
+    that was so for `.env*` too. Dropping the folder costs no cleanup, because
+    git has listed the rest of what it holds one by one.
+  * Both offers read the filtered list. A `build/` that is listed only because of
+    the settings file inside it would otherwise count as proven ignored (see
+    #ignored-proof), and the name-matched pass deletes with `rm`.
+  * A `.claude/` ignored by name is listed alone, with nothing in it. For that one
+    folder the scan lists the content itself when a `settings.local.json` is there,
+    so worktrees and the like are still offered. It does not do so through a
+    symlink, which leads to files that belong to no repo; the link is left alone.
   * `.env*` is deliberately broader than `.env`/`.env.*`: it also spares
     `.envrc` (direnv) and anything else a user prefixed `.env`. The failure mode
     of over-matching is a missed cleanup, never a wrongful delete — the same
     fail-safe direction as the `procs` running-app check — so erring wide is the
-    conservative choice.
+    conservative choice. `settings.local.json` is matched only inside a `.claude`.
 
-Boundary worth naming: `git ls-files --directory` collapses a *wholly* ignored
-directory into one `dir/` entry, so a `.env` living inside such a directory is
-not seen as its own entry and isn't matched by basename. That case stays as it
-was — the directory goes to the Trash, recoverable — because widening the guard
-to catch it would mean descending every collapsed ignored dir (dropping
-`--directory` explodes the item count; see #dedup-nesting). The guard covers the
-overwhelmingly common shape: a `.env*` listed as its own git-ignored entry.
+Boundary worth naming: any other folder ignored *by name* is one `dir/` entry, so
+a `.env` or a `.claude/settings.local.json` inside it is not seen. That covers
+`secrets/` with a `.env` in it, and a git worktree under an ignored `.claude/`.
+The folder goes to the Trash, recoverable, or is deleted if it is a build folder
+by name — because looking inside would mean descending every ignored folder
+(dropping `--directory` explodes the item count; see #dedup-nesting).
 
 <a id="project-key"></a>
 ## project_key

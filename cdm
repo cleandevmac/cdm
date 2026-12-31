@@ -1754,7 +1754,7 @@ flush_project_category() {
         fi
     fi
     add_category "📁" "$disp" \
-        "Project junk in ${rel}: ${summary}. Everything here is git-ignored: regenerable build/dependency dirs are deleted; other ignored items (e.g. local config, logs) go to the Trash (recoverable); .env* files are always left alone." \
+        "Project junk in ${rel}: ${summary}. Everything here is git-ignored: regenerable build/dependency dirs are deleted; other ignored items (e.g. local config, logs) go to the Trash (recoverable); .env* files and .claude/settings.local.json are always left alone." \
         "project" 0 "$paths" "$pmethods"
     CAT_SUMMARY[$((N - 1))]="$summary"
 }
@@ -1863,7 +1863,7 @@ EOF
     # are US-separated (\x1f) — not a path character — so paths with spaces are
     # safe. git ls-files -z is NUL-delimited so its output needs no quoting.
     local us=$'\x1f' pairs="$SCAN_DIR/proj_pairs"; : > "$pairs"
-    local p m key rel repo_i
+    local p m key rel repo_i c
 
     # Candidate name-matched dirs: inside a git repo (skip tool/language caches
     # that merely contain a dir with a matching name), and nothing more yet — a
@@ -1883,7 +1883,7 @@ EOF
     # SCAN_MAXREPOS cuts the list short, it sheds repos with nothing name-matched
     # to lose. Repos past the cap (or without git) yield nothing and so offer
     # nothing — unproven is treated as not-junk.
-    local ignf="$SCAN_DIR/proj_ignored"; : > "$ignf"
+    local listf="$SCAN_DIR/proj_listed"; : > "$listf"
     local reposcan="$SCAN_DIR/proj_gitrepos"
     {
         awk -F "$us" 'NF { print $1 }' "$cands"
@@ -1902,9 +1902,32 @@ EOF
         while IFS= read -r -d '' rel; do
             rel="${rel%/}"
             [ -n "$rel" ] || continue
-            printf '%s%s%s\n' "$repo" "$us" "$repo/$rel" >> "$ignf"
+            p="$repo/$rel"
+            printf '%s%s%s\n' "$repo" "$us" "$p" >> "$listf"
+            # A .claude ignored whole is one entry: name what is in it too, so that
+            # the filter below can keep its local settings and offer the rest. Not
+            # through a link, which leads to files that are not this repo's.
+            [ "${p##*/}" = .claude ] || continue
+            [ -e "$p/settings.local.json" ] || continue
+            printf '%s%s%s\n' "$repo" "$us" "$p/settings.local.json" >> "$listf"
+            [ -L "$p" ] && continue
+            for c in "$p"/* "$p"/.[!.]*; do
+                [ -e "$c" ] && printf '%s%s%s\n' "$repo" "$us" "$c" >> "$listf"
+            done
         done < <(cd "$repo" 2>/dev/null && git -c core.quotePath=false ls-files -z --others --ignored --exclude-standard --directory 2>/dev/null)
     done < "$reposcan"
+
+    # Never offer .env* or Claude Code's .claude/settings.local.json: secrets and
+    # local settings that nothing regenerates. Nor any folder above one: git lists
+    # a folder whose whole content is ignored beside what is in it, so what else
+    # it holds is still offered, entry by entry.
+    # see docs/DESIGN.md#env-file-exception
+    local ignf="$SCAN_DIR/proj_ignored"
+    awk -F "$us" '
+        { L[NR] = $0; P[NR] = $2 }
+        $2 ~ /\/\.env[^\/]*$/ || $2 ~ /\/\.claude\/settings\.local\.json$/ {
+            d = $2; do keep[d] = 1; while (sub(/\/[^\/]*$/, "", d)) }
+        END { for (i = 1; i <= NR; i++) if (!(P[i] in keep)) print L[i] }' "$listf" > "$ignf"
 
     # a) Name-matched regenerable dirs that git confirms are ignored — the item
     #    itself, or an ancestor BELOW its own repo root that --directory
@@ -1928,15 +1951,6 @@ EOF
         while IFS="$us" read -r repo p; do
             [ -n "$p" ] || continue
             bn="${p##*/}"
-            # Never offer .env* for deletion. These hold secrets and local
-            # config that no rebuild restores, and being git-ignored — the
-            # very reason they surface here — is exactly how a project keeps
-            # them off version control, so a listed one is unrecoverable if
-            # trashed. Over-matching only skips a cleanup, never deletes
-            # wrongly; the name-matched pass above needs no such guard, as
-            # its names come from the rules and none start with .env.
-            # see docs/DESIGN.md#env-file-exception
-            case "$bn" in .env*) continue ;; esac
             m=$(classify_method "$bn"); [ -n "$m" ] || m="$GI_METHOD"
             printf '%s%s%s%s%s\n' "$repo" "$us" "$m" "$us" "$p" >> "$pairs"
         done < "$ignf"

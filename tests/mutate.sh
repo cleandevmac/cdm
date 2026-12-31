@@ -612,14 +612,36 @@ check_mutation 'item key never remapped onto its group root (no group forms)' te
 check_mutation 'repo count tallies items, not distinct repos (dedup dropped)' test_project_grouping.sh \
     's@NF && !seen\[\$0\]++ { c++ }@NF { c++ }@'
 
-# ---- the .env* exception (docs/DESIGN.md#env-file-exception) -----------------
+# ---- the .env* and settings.local.json exception (docs/DESIGN.md#env-file-exception)
 #
-# Neuter the basename guard so git-ignored .env* files flow through to the delete
-# set. The test's positive half (secret.conf still offered) means an empty scan
-# can't hide the negative half, so this must surface as .env* appearing.
+# Neuter each half of the filter so its files flow through to the delete set. Both
+# tests also pin what IS offered, so an empty scan can't hide the negative half.
 
 check_mutation '.env* guard neutered (secrets offered for deletion)' test_env_exception.sh \
-    's@case "\$bn" in \.env\*) continue ;; esac@case "$bn" in .envZNOMATCH*) continue ;; esac@'
+    's@^\( *\)\$2 ~ /[^ ]*env[^ ]*/ || @\1@'
+
+check_mutation 'settings.local.json guard neutered' test_claude_settings.sh \
+    's@ || \$2 ~ /[^ ]*settings[^ ]*json\$/ {@ {@'
+
+check_mutation 'a settings.local.json outside .claude is spared too' test_claude_settings.sh \
+    's@~ /\\/\\\.claude\\/settings@~ /\\/settings@'
+
+# The file is spared, and the folder git lists beside it takes it to the Trash.
+check_mutation 'the folders above a spared file are offered' test_claude_settings.sh \
+    's@do keep\[d\] = 1; while (sub(.*, d)) }@keep[d] = 1 }@'
+
+# ...or is deleted for good, when it has a build folder's name.
+check_mutation 'the name-matched pass reads the unfiltered list' test_claude_settings.sh \
+    's@-v ign="\$ignf"@-v ign="$listf"@'
+
+check_mutation 'a .claude ignored whole is not looked into' test_claude_settings.sh \
+    's@\[ "\${p##\*/}" = \.claude \] || continue@continue@'
+
+check_mutation 'the hidden entries of an ignored .claude are lost' test_claude_settings.sh \
+    's@for c in "\$p"/\* "\$p"/\.\[!\.\]\*; do@for c in "$p"/*; do@'
+
+check_mutation 'a linked .claude is followed out of the repo' test_claude_settings.sh \
+    's@^            \[ -L "\$p" \] && continue$@            :@'
 
 # ---- the running-app check (docs/DESIGN.md#running-app-check) ---------------
 #
